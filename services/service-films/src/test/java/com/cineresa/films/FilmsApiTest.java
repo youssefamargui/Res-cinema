@@ -99,17 +99,47 @@ class FilmsApiTest {
 
         mockMvc.perform(post("/projections/{id}/seats/reserve", projectionId)
                         .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nombrePlaces\":2,\"reference\":\"CR-TEST-0001\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.placesRestantes").value(118));
+
+        mockMvc.perform(post("/projections/{id}/seats/reserve", projectionId)
+                        .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"nombrePlaces\":500,\"reference\":\"CR-TEST-0002\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SEATS_UNAVAILABLE"))
                 .andExpect(jsonPath("$.message", containsString("disponible 118")));
 
-        // compensation : la libération est plafonnée à placesTotales
+        // Compensation : une seule libération pour une même opération.
         mockMvc.perform(post("/projections/{id}/seats/release", projectionId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"nombrePlaces\":1000,\"reference\":\"CR-TEST-0001\"}"))
+                        .content("{\"nombrePlaces\":2,\"reference\":\"CR-TEST-0001\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.placesRestantes").value(120));
+
+        mockMvc.perform(post("/projections/{id}/seats/release", projectionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nombrePlaces\":2,\"reference\":\"CR-TEST-0001\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.placesRestantes").value(120));
+    }
+
+    @Test
+    void operationDeStockRejoueeAvecUnCorpsDifferentEstRefusee() throws Exception {
+        long movieId = createMovie("Film opération idempotente");
+        long projectionId = createProjection(movieId, 20, BigDecimal.valueOf(8.00));
+
+        mockMvc.perform(post("/projections/{id}/seats/reserve", projectionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nombrePlaces\":2,\"reference\":\"CR-TEST-0003\",\"operationId\":\"op-1\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.placesRestantes").value(18));
+
+        mockMvc.perform(post("/projections/{id}/seats/reserve", projectionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nombrePlaces\":3,\"reference\":\"CR-TEST-0003\",\"operationId\":\"op-1\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
     }
 
     @Test
@@ -124,7 +154,7 @@ class FilmsApiTest {
 
         mockMvc.perform(post("/projections/{id}/seats/reserve", projectionId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"nombrePlaces\":1}"))
+                        .content("{\"nombrePlaces\":1,\"reference\":\"cancel-test\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SCREENING_CANCELLED"));
     }

@@ -100,14 +100,16 @@ public class ReservationService {
         BigDecimal montant = seance.tarifUnitaire()
                 .multiply(BigDecimal.valueOf(request.nombrePlaces()));
 
+        String reference = genererReference();
+
         // reservation atomique des places AVANT enregistrement (RG-02)
         filmClient.reserveSeats(request.projectionId(),
-                new SeatChangeRequest(request.nombrePlaces(), "EN_COURS"));
+                new SeatChangeRequest(request.nombrePlaces(), reference, reference + ":reserve"));
 
         Reservation reservation;
         try {
             reservation = reservationRepository.save(Reservation.builder()
-                    .reference(genererReference())
+                    .reference(reference)
                     .userId(request.userId())
                     .projectionId(request.projectionId())
                     .nombrePlaces(request.nombrePlaces())
@@ -116,7 +118,14 @@ public class ReservationService {
                     .build());
         } catch (RuntimeException ex) {
             // impossible d'enregistrer : on rend immediatement les places
-            libererPlaces(request.projectionId(), request.nombrePlaces(), "ECHEC_ENREGISTREMENT");
+            try {
+                libererPlaces(request.projectionId(), request.nombrePlaces(), reference,
+                        reference + ":save-failure");
+            } catch (RuntimeException compensationFailure) {
+                ex.addSuppressed(compensationFailure);
+                log.error("compensation impossible après l'échec d'enregistrement de {}: {}",
+                        reference, compensationFailure.getMessage());
+            }
             throw ex;
         }
 
@@ -125,7 +134,8 @@ public class ReservationService {
                     new PaymentRequest(reservation.getId(), montant, request.moyen().name()));
 
             if (!STATUT_ENCAISSE.equals(paiement.statut())) {
-                annuler(reservation, "paiement refuse (" + paiement.statut() + ")");
+                annuler(reservation, "paiement refuse (" + paiement.statut() + ")",
+                        reservation.getReference() + ":payment-rejected");
                 throw new BusinessRuleException("PAYMENT_FAILED",
                         "le paiement a ete refuse, la reservation est annulee et les places liberees", 409);
             }
@@ -138,7 +148,14 @@ public class ReservationService {
 
         } catch (RemoteServiceException ex) {
             // paiement indisponible ou en erreur : compensation puis remontee de l'erreur
-            annuler(reservation, "service de paiement indisponible : " + ex.getMessage());
+            try {
+                annuler(reservation, "service de paiement indisponible : " + ex.getMessage(),
+                        reservation.getReference() + ":payment-unavailable");
+            } catch (RuntimeException compensationFailure) {
+                ex.addSuppressed(compensationFailure);
+                log.error("compensation impossible pour {}: {}",
+                        reservation.getReference(), compensationFailure.getMessage());
+            }
             throw ex;
         }
     }
@@ -154,14 +171,15 @@ public class ReservationService {
                     "seule une reservation en attente de paiement peut etre modifiee", 409);
         }
         int delta = request.nombrePlaces() - reservation.getNombrePlaces();
+        String operationId = reservation.getReference() + ":update:" + UUID.randomUUID();
         ProjectionDto seance = filmClient.findProjection(reservation.getProjectionId());
 
         if (delta > 0) {
             filmClient.reserveSeats(reservation.getProjectionId(),
-                    new SeatChangeRequest(delta, reservation.getReference()));
+                    new SeatChangeRequest(delta, reservation.getReference(), operationId + ":reserve"));
         } else if (delta < 0) {
             filmClient.releaseSeats(reservation.getProjectionId(),
-                    new SeatChangeRequest(-delta, reservation.getReference()));
+                    new SeatChangeRequest(-delta, reservation.getReference(), operationId + ":release"));
         }
 
         reservation.setNombrePlaces(request.nombrePlaces());
@@ -184,7 +202,8 @@ public class ReservationService {
         if (reservation.getPaymentId() != null) {
             paymentClient.refund(reservation.getPaymentId());
         }
-        libererPlaces(reservation.getProjectionId(), reservation.getNombrePlaces(), reservation.getReference());
+        libererPlaces(reservation.getProjectionId(), reservation.getNombrePlaces(), reservation.getReference(),
+                reservation.getReference() + ":cancel");
 
         reservation.changerStatut(reservation.getPaymentId() == null
                 ? StatutReservation.ANNULEE
@@ -232,20 +251,16 @@ public class ReservationService {
      * Compensation : libere les places puis marque la reservation ANNULEE.
      * L'echec de la compensation est journalise sans masquer l'erreur d'origine.
      */
-    private void annuler(Reservation reservation, String motif) {
-        libererPlaces(reservation.getProjectionId(), reservation.getNombrePlaces(), reservation.getReference());
+    private void annuler(Reservation reservation, String motif, String operationId) {
+        libererPlaces(reservation.getProjectionId(), reservation.getNombrePlaces(), reservation.getReference(),
+                operationId);
         reservation.changerStatut(StatutReservation.ANNULEE);
         reservationRepository.save(reservation);
         log.warn("reservation {} annulee : {}", reservation.getReference(), motif);
     }
 
-    private void libererPlaces(Long projectionId, int nombrePlaces, String reference) {
-        try {
-            filmClient.releaseSeats(projectionId, new SeatChangeRequest(nombrePlaces, reference));
-        } catch (RuntimeException ex) {
-            log.error("compensation impossible pour la seance {} ({} places) : {}",
-                    projectionId, nombrePlaces, ex.getMessage());
-        }
+    private void libererPlaces(Long projectionId, int nombrePlaces, String reference, String operationId) {
+        filmClient.releaseSeats(projectionId, new SeatChangeRequest(nombrePlaces, reference, operationId));
     }
 
     /**
