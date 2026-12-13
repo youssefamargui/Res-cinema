@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: api-gateway
+  config:
+    # V3 : configuration externalisée (optional -> démarre même sans Config Server)
+    import: optional:configserver:http://localhost:8888
   cloud:
     gateway:
       discovery:

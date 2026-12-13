@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "Ciné-Résa — Collection (V0 → V2)",
+    "name": "Ciné-Résa — Collection (V0 → V3)",
     "description": "Collection structurée : un dossier par étape. Variables : gatewayUrl (8080), configUrl (8888), eurekaUrl (8761), plus les URL directes des services. Exécuter les dossiers dans l'ordre : les identifiants sont chaînés automatiquement.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
@@ -588,6 +588,32 @@
           ]
         },
         {
+          "name": "Config Server — santé",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{configUrl}}/actuator/health",
+              "host": [
+                "health"
+              ],
+              "path": []
+            },
+            "description": "Port 8888."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Eureka — santé",
           "request": {
             "method": "GET",
@@ -619,6 +645,41 @@
       "name": "07 — Preuves V2/V3",
       "item": [
         {
+          "name": "Config Server — service-films",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{configUrl}}/service-films/default",
+              "host": [
+                "default"
+              ],
+              "path": []
+            },
+            "description": "V3 — configuration externalisée."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json(); const flat = {};",
+                  "j.propertySources.forEach(s => Object.assign(flat, s.source));",
+                  "pm.test('port 8081 servi par le Config Server', () => pm.expect(flat['server.port']).to.eql('8081'));",
+                  "pm.test('marqueur V3 présent', () => pm.expect(flat['cineresa.demo.source']).to.eql('config-server'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Eureka — applications enregistrées",
           "request": {
             "method": "GET",
@@ -648,6 +709,35 @@
                   "const noms = apps.map(a => a.name);",
                   "pm.test('service-films découvert', () => pm.expect(noms).to.include('SERVICE-FILMS'));",
                   "pm.test('service-reservations découvert', () => pm.expect(noms).to.include('SERVICE-RESERVATIONS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Config réellement chargée par service-films",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{filmsUrl}}/actuator/env/cineresa.demo.source",
+              "host": [
+                "env"
+              ],
+              "path": [
+                "cineresa.demo.source"
+              ]
+            },
+            "description": "V3 — cette propriété n'existe que dans config-repo/application.yml."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('valeur issue du Config Server', () => pm.expect(pm.response.json().property.value).to.eql('config-server'));"
                 ]
               }
             }

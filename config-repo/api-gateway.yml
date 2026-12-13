@@ -1,0 +1,5 @@
+# Les routes peuvent aussi être externalisées ici (V3).
+# Laisser spring.cloud.gateway.routes dans le service pour l'instant.
+cineresa:
+  gateway:
+    note: routes definies dans api-gateway/application.yml

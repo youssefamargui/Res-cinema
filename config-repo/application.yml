@@ -1,0 +1,29 @@
+# Configuration commune à tous les services (V3)
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+    registry-fetch-interval-seconds: 5
+  instance:
+    prefer-ip-address: true
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,env,metrics
+  endpoint:
+    health:
+      show-details: always
+
+# Marqueur de démonstration V3 : cette propriété n'existe QUE dans le Config Server.
+# GET /actuator/env/cineresa.demo.source doit renvoyer "config-server".
+cineresa:
+  demo:
+    source: config-server
+
+logging:
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%X{correlationId:-}] %logger{36} - %msg%n"

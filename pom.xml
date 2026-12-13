@@ -19,6 +19,7 @@
     <description>Ciné-Résa — plateforme de réservation de places de cinéma (microservices Spring Boot)</description>
 
     <modules>
+        <module>infrastructure/config-server</module>
         <module>infrastructure/eureka-server</module>
         <module>infrastructure/api-gateway</module>
         <module>services/service-films</module>

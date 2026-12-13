@@ -1,0 +1,20 @@
+server:
+  port: 8888
+
+spring:
+  application:
+    name: config-server
+  profiles:
+    active: native
+  cloud:
+    config:
+      server:
+        native:
+          # plusieurs emplacements pour fonctionner depuis l'IDE ou depuis la racine
+          search-locations: file:../../config-repo,file:./config-repo,file:../config-repo
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
