@@ -1,0 +1,47 @@
+@startuml classes-utilisateurs
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #1F3864
+  ArrowColor #1F3864
+  HeaderBackgroundColor #D9E2F3
+}
+
+title service-utilisateurs — diagramme de classes (base cineresa_utilisateurs)
+
+package "service-utilisateurs" {
+
+  class User {
+    - Long id
+    - String nom
+    - String email
+    - Role role
+    - boolean actif
+    - LocalDateTime createdAt
+    - LocalDateTime updatedAt
+  }
+
+  enum Role {
+    SPECTATEUR
+    ADMIN
+  }
+
+  User --> Role
+}
+
+note right of User::email
+  Unique (contrainte base + validation 409).
+  Sert aux COORDONNÉES, jamais aux relations
+  entre services : on référence userId.
+end note
+
+note bottom of User
+  Désactivation préférée à la suppression (actif = false).
+  Aucune référence vers un autre service.
+  Aucune authentification avancée imposée.
+end note
+
+@enduml

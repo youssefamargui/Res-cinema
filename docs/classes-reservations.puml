@@ -1,0 +1,96 @@
+@startuml classes-reservations
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #1F3864
+  ArrowColor #1F3864
+  HeaderBackgroundColor #D9E2F3
+}
+hide stereotype
+hide circle
+
+title service-reservations — classes et références distantes (base cineresa_reservations)
+
+package "service-reservations (base locale)" {
+
+  class Reservation {
+    - Long id
+    - String reference
+    - Long userId «distant»
+    - Long projectionId «distant»
+    - int nombrePlaces
+    - BigDecimal montant
+    - String codeQR
+    - StatutReservation statut
+    - LocalDateTime dateCreation
+  }
+
+  class IdempotencyRecord {
+    - Long id
+    - String idempotencyKey
+    - String requestHash
+    - int responseStatus
+    - String responseBody
+    - LocalDateTime createdAt
+  }
+
+  enum StatutReservation {
+    EN_ATTENTE_PAIEMENT
+    CONFIRMEE
+    ANNULEE
+    REMBOURSEE
+  }
+
+  Reservation --> StatutReservation
+}
+
+package "Référentiels DISTANTS — identifiants seuls, jamais de FK" #F2F2F2 {
+
+  class "User\n(service-utilisateurs)" as EXT_USER {
+    - Long id
+    - String email
+    - boolean actif
+  }
+
+  class "Projection\n(service-films)" as EXT_PROJ {
+    - Long id
+    - BigDecimal tarifUnitaire
+    - int placesRestantes
+    - String statut
+  }
+
+  class "Payment\n(service-paiements)" as EXT_PAY {
+    - Long id
+    - String statut
+  }
+}
+
+Reservation ..> EXT_USER : userId (Feign)
+Reservation ..> EXT_PROJ : projectionId (Feign)
+EXT_PAY ..> Reservation : reservationId (Feign inverse)
+
+legend right
+  == Références distantes ==
+  * userId : validé par OpenFeign auprès de
+    service-utilisateurs (existe, rôle attendu,
+    actif = true) AVANT enregistrement.
+  * projectionId : validé auprès de service-films
+    (séance PROGRAMMEE, places suffisantes).
+  * reservationId : vérifié par service-paiements
+    avant tout encaissement.
+  * Aucune association JPA inter-services.
+
+  == Règles portées par ce service ==
+  * montant = tarifUnitaire × nombrePlaces,
+    calculé côté serveur (RG-01).
+  * codeQR nul jusqu'à CONFIRMEE, puis unique (RG-07).
+  * reference unique, format CR-AAAA-NNNNNN.
+  * Transitions de statut contrôlées ici (409 sinon).
+  * IdempotencyRecord : clé unique (V6), même clé +
+    même corps → même réponse ; corps différent → 409.
+endlegend
+
+@enduml

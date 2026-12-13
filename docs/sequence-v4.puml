@@ -1,0 +1,100 @@
+@startuml sequence-v4
+skinparam shadowing false
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam sequence {
+  ArrowColor #1F3864
+  ActorBorderColor #1F3864
+  LifeLineBorderColor #9DB2CE
+  LifeLineBackgroundColor #F4F7FB
+  ParticipantBorderColor #1F3864
+  ParticipantBackgroundColor #D9E2F3
+  GroupBorderColor #7F7F7F
+}
+
+title Ciné-Résa — V4 : réservation nominale et compensations (OpenFeign)
+
+actor "Spectateur\n(Postman)" as C
+participant "api-gateway\n:8080" as GW
+participant "service-reservations\n:8082" as R
+participant "service-utilisateurs\n:8084" as U
+participant "service-films\n:8081" as F
+participant "service-paiements\n:8083" as P
+
+C -> GW : POST /api/reservations\n{userId, projectionId, nombrePlaces}
+activate GW
+GW -> R : lb://service-reservations
+activate R
+
+R -> U : GET /users/{userId}/validate (Feign)
+activate U
+alt utilisateur inexistant ou inactif
+  U --> R : 404 / 403
+  R --> GW : 404 USER_NOT_FOUND / 403 USER_INACTIVE
+  GW --> C : erreur normalisée
+else utilisateur valide
+  U --> R : 200 {id, role, actif}
+  deactivate U
+
+  R -> F : GET /projections/{id} (Feign)
+  activate F
+  F --> R : 200 {tarifUnitaire, placesRestantes, statut}
+  deactivate F
+
+  R -> F : POST /projections/{id}/seats/reserve (Feign)
+  activate F
+  alt places insuffisantes ou séance annulée
+    F --> R : 409 SEATS_UNAVAILABLE / SCREENING_CANCELLED
+    R --> GW : 409
+    GW --> C : 409 (aucune place réservée, aucun encaissement)
+  else places réservées
+    F --> R : 200 {placesRestantes}
+    deactivate F
+
+    R -> R : enregistrer Reservation\nstatut = EN_ATTENTE_PAIEMENT\nmontant = tarif × places
+
+    R -> P : POST /payments {reservationId, montant, moyen} (Feign)
+    activate P
+    P -> R : GET /reservations/{id}/exists (Feign)
+    activate R
+    R --> P : 200
+    deactivate R
+
+    alt paiement accepté
+      P --> R : 201 {statut = ENCAISSE}
+      deactivate P
+      R -> R : générer codeQR\nstatut = CONFIRMEE
+      R -> R : publier reservation.confirmed (V5)
+      R --> GW : 201 ReservationDTO (CONFIRMEE + codeQR)
+      GW --> C : 201
+    else paiement refusé
+      P --> R : 201 {statut = ECHOUE}
+      deactivate P
+      R -> F : POST /projections/{id}/seats/release (Feign)\n[compensation idempotente]
+      activate F
+      F --> R : 200
+      deactivate F
+      R -> R : statut = ANNULEE
+      R --> GW : 409 PAYMENT_FAILED
+      GW --> C : 409
+    end
+  end
+end
+
+note over R
+  Si un appel Feign échoue (timeout, 503, circuit ouvert),
+  service-reservations libère les places déjà réservées
+  et ne laisse jamais de réservation partielle.
+end note
+
+note over P
+  Le paiement vérifie la réservation par Feign :
+  la réservation doit donc être enregistrée AVANT l'appel.
+  Si le paiement réussit mais que la confirmation échoue,
+  remboursement puis libération des places (ANNULEE → REMBOURSEE).
+end note
+
+deactivate R
+deactivate GW
+
+@enduml

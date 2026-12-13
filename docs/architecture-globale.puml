@@ -1,0 +1,98 @@
+@startuml architecture-globale
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam nodesep 45
+skinparam ranksep 55
+skinparam ArrowColor #4A6785
+skinparam ArrowFontSize 11
+skinparam rectangle {
+  BackgroundColor #FFFFFF
+  BorderColor #1F3864
+}
+skinparam component {
+  BackgroundColor #EAF0F8
+  BorderColor #1F3864
+}
+skinparam database {
+  BackgroundColor #FDF6E3
+  BorderColor #B58900
+}
+skinparam queue {
+  BackgroundColor #E8F5E9
+  BorderColor #2E7D32
+}
+hide stereotype
+
+title Ciné-Résa — Architecture globale (V0)
+
+actor "Spectateur / Admin\n(Postman)" as Client
+
+rectangle "Infrastructure Spring Cloud" as INFRA {
+  component "api-gateway :8080" as GW
+  component "eureka-server :8761" as EU
+  component "config-server :8888" as CFG
+}
+
+rectangle "Services métier" as SVC {
+  component "service-films :8081\nMovie · Projection" as FILMS
+  component "service-utilisateurs :8084\nUser" as USERS
+  component "service-reservations :8082\n(principal) Reservation" as RESA
+  component "service-paiements :8083\nPayment" as PAY
+}
+
+component "service-notification :8085" as NOTIF
+
+rectangle "Données — une base par service" as DATA {
+  database "cineresa_films" as DBF
+  database "cineresa_utilisateurs" as DBU
+  database "cineresa_reservations" as DBR
+  database "cineresa_paiements" as DBP
+  database "cineresa_notification" as DBN
+}
+
+queue "RabbitMQ V5\ncineresa.events" as MQ
+queue "Apache Kafka V7" as KFK
+
+Client --> GW
+GW --> SVC : lb://
+GW --> NOTIF
+
+RESA --> USERS : Feign
+RESA --> FILMS : Feign
+RESA --> PAY : Feign
+PAY --> RESA : Feign
+
+FILMS --- DBF
+USERS --- DBU
+RESA --- DBR
+PAY --- DBP
+NOTIF --- DBN
+
+INFRA -[hidden]down- SVC
+SVC ..> EU : enregistrement
+SVC ..> CFG : configuration
+GW ..> EU
+GW ..> CFG
+NOTIF ..> EU
+NOTIF ..> CFG
+
+SVC --> MQ : publient après commit
+MQ --> NOTIF : consomme
+SVC ..> KFK : saga V7
+
+legend right
+  == Principes ==
+  * Une base par service, aucun accès croisé.
+  * Aucune clé étrangère inter-services :
+    userId, projectionId, reservationId sont
+    des identifiants validés par OpenFeign.
+  * Les services publient des événements
+    APRÈS validation de la transaction locale.
+  * Seul service-notification envoie les messages.
+  * Cycle : EN_ATTENTE_PAIEMENT → CONFIRMEE
+    → ANNULEE → REMBOURSEE.
+endlegend
+
+@enduml

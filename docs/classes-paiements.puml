@@ -1,0 +1,68 @@
+@startuml classes-paiements
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #1F3864
+  ArrowColor #1F3864
+  HeaderBackgroundColor #D9E2F3
+}
+
+title service-paiements — diagramme de classes (base cineresa_paiements)
+
+package "service-paiements" {
+
+  class Payment {
+    - Long id
+    - Long reservationId
+    - BigDecimal montant
+    - MoyenPaiement moyen
+    - StatutPayment statut
+    - String referenceExterne
+    - LocalDateTime datePaiement
+  }
+
+  enum StatutPayment {
+    EN_ATTENTE
+    ENCAISSE
+    ECHOUE
+    REMBOURSE
+  }
+
+  enum MoyenPaiement {
+    CARTE
+    ESPECES
+    EN_LIGNE
+  }
+
+  Payment --> StatutPayment
+  Payment --> MoyenPaiement
+}
+
+package "Référentiel DISTANT (jamais stocké, jamais FK)" #F5F5F5 {
+
+  class "Reservation" as EXT_RES <<external>> {
+    - Long id
+    - StatutReservation statut
+    - BigDecimal montant
+  }
+}
+
+Payment ..> EXT_RES : reservationId (Feign)
+
+note right of Payment::reservationId
+  Référence DISTANTE.
+  Vérifiée par OpenFeign auprès de service-reservations
+  avant tout encaissement (existence + statut EN_ATTENTE_PAIEMENT).
+end note
+
+note bottom of Payment
+  Remboursement uniquement si statut = ENCAISSE (RG-05).
+  Double remboursement refusé (409).
+  referenceExterne unique (idempotence du paiement).
+  Paiement simulé : aucun prestataire réel.
+end note
+
+@enduml

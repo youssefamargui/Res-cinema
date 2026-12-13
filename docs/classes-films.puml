@@ -1,0 +1,69 @@
+@startuml classes-films
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #1F3864
+  ArrowColor #1F3864
+  HeaderBackgroundColor #D9E2F3
+}
+
+title service-films — diagramme de classes (base cineresa_films)
+
+package "service-films" {
+
+  class Movie {
+    - Long id
+    - String titre
+    - int dureeMinutes
+    - String genre
+    - int ageMinimum
+    - String synopsis
+    - LocalDateTime createdAt
+    - LocalDateTime updatedAt
+  }
+
+  class Projection {
+    - Long id
+    - Long filmId
+    - String nomSalle
+    - LocalDateTime dateHeure
+    - BigDecimal tarifUnitaire
+    - int placesTotales
+    - int placesRestantes
+    - StatutProjection statut
+    - LocalDateTime createdAt
+    - LocalDateTime updatedAt
+  }
+
+  enum StatutProjection {
+    PROGRAMMEE
+    ANNULEE
+  }
+
+  Movie "1" -- "0..*" Projection : < filmId (relation locale)
+  Projection --> StatutProjection
+}
+
+note right of Projection::filmId
+  Relation LOCALE : Movie et Projection
+  partagent la même base.
+  Clé étrangère JPA autorisée ici.
+end note
+
+note bottom of Projection
+  Contraintes :
+  0 < placesRestantes <= placesTotales
+  tarifUnitaire >= 0
+  dateHeure dans le futur à la création
+end note
+
+note bottom of Movie
+  Aucune référence vers un autre service.
+  Un film référencé par une projection
+  ne peut pas être supprimé (409).
+end note
+
+@enduml
