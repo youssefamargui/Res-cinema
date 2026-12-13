@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "Ciné-Résa — Collection (V0 → V1)",
+    "name": "Ciné-Résa — Collection (V0 → V2)",
     "description": "Collection structurée : un dossier par étape. Variables : gatewayUrl (8080), configUrl (8888), eurekaUrl (8761), plus les URL directes des services. Exécuter les dossiers dans l'ordre : les identifiants sont chaînés automatiquement.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
@@ -548,6 +548,106 @@
                 "exec": [
                   "pm.test('200 OK', () => pm.response.to.have.status(200));",
                   "pm.test('actif = false', () => pm.expect(pm.response.json().actif).to.eql(false));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06 — Santé (V2/V3)",
+      "item": [
+        {
+          "name": "Gateway — santé",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/actuator/health",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "health"
+              ]
+            },
+            "description": "Gateway sur le port 8080."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Eureka — santé",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{eurekaUrl}}/actuator/health",
+              "host": [
+                "health"
+              ],
+              "path": []
+            },
+            "description": "Port 8761."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "07 — Preuves V2/V3",
+      "item": [
+        {
+          "name": "Eureka — applications enregistrées",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{eurekaUrl}}/eureka/apps",
+              "host": [
+                "apps"
+              ],
+              "path": []
+            },
+            "description": "V2 — Service Discovery et load balancing."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const apps = pm.response.json().applications.application;",
+                  "const noms = apps.map(a => a.name);",
+                  "pm.test('service-films découvert', () => pm.expect(noms).to.include('SERVICE-FILMS'));",
+                  "pm.test('service-reservations découvert', () => pm.expect(noms).to.include('SERVICE-RESERVATIONS'));"
                 ]
               }
             }

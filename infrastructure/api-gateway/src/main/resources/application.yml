@@ -1,0 +1,47 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      discovery:
+        locator:
+          enabled: false
+      routes:
+        - id: service-films-movies
+          uri: lb://service-films
+          predicates:
+            - Path=/api/films/movies/**
+          filters:
+            - StripPrefix=2
+        - id: service-films-projections
+          uri: lb://service-films
+          predicates:
+            - Path=/api/films/projections/**
+          filters:
+            - StripPrefix=2
+        - id: service-utilisateurs
+          uri: lb://service-utilisateurs
+          predicates:
+            - Path=/api/users/**
+          filters:
+            - StripPrefix=1
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+  instance:
+    prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,env
+
+logging:
+  level:
+    org.springframework.cloud.gateway: INFO

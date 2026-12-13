@@ -1,52 +1,61 @@
 # Ciné-Résa — Microservices Spring Boot
 
-Plateforme de réservation de places de cinéma : le spectateur réserve des places sur une séance,
-paie, puis reçoit son billet avec un QR code.
+Plateforme de réservation de places de cinéma (films, séances, spectateurs, réservations).
 
-**Jalon courant : V1 — CRUD fonctionnel** des référentiels : films, séances et spectateurs.
-Aucune découverte de services ni configuration centralisée à ce stade : chaque service est
-autonome et possède sa propre base MySQL.
+**Jalon courant : V2 — Service Discovery et API Gateway.** Les clients n'appellent plus les
+services directement : tout passe par une porte d'entrée unique qui résout les instances
+auprès d'Eureka et répartit la charge.
 
-## Services du jalon
+## Composants
 
-| Service | Port | Base | Contenu |
-|---|---|---|---|
-| service-films | 8081 | `cineresa_films` | `Movie` (CRUD), `Projection` (CRUD + stock de places) |
-| service-utilisateurs | 8084 | `cineresa_utilisateurs` | `User` (CRUD, unicité de l'email, désactivation) |
-
-## API
-
-| Méthode | URL | Description |
+| Composant | Port | Rôle |
 |---|---|---|
-| POST | `/movies` | Créer un film |
-| GET | `/movies?genre=&titre=` | Lister / filtrer |
-| GET | `/movies/{id}` | Lire un film |
-| PUT | `/movies/{id}` | Modifier |
-| DELETE | `/movies/{id}` | Supprimer (409 si référencé par une séance) |
-| POST | `/projections` | Créer une séance |
-| GET | `/projections?filmId=` | Lister les séances |
-| PATCH | `/projections/{id}/cancel` | Annuler une séance |
-| POST | `/projections/{id}/seats/reserve` | Réserver N places (atomique) |
-| POST | `/projections/{id}/seats/release` | Libérer N places (idempotent) |
-| POST | `/users` | Créer un spectateur |
-| GET | `/users?actif=&role=` | Lister |
-| GET | `/users/{id}/validate` | Vérifier existence + état actif |
-| PATCH | `/users/{id}/deactivate` | Désactiver |
-| DELETE | `/users/{id}` | Supprimer |
+| eureka-server | 8761 | Annuaire de services |
+| api-gateway | 8080 | Routage `lb://`, load balancing, corrélation |
+| service-films | 8081 | Films et séances (stock de places) |
+| service-utilisateurs | 8084 | Spectateurs |
 
-Erreurs normalisées par `@RestControllerAdvice` : `MOVIE_NOT_FOUND`, `EMAIL_ALREADY_USED`,
-`SEATS_UNAVAILABLE`, `RESOURCE_IN_USE`, `VALIDATION_ERROR`…
+Les services déclarent `spring.application.name` et s'enregistrent automatiquement ; la Gateway
+utilise `lb://service-films` et `lb://service-utilisateurs`, avec `StripPrefix` pour exposer
+une API stable (`/api/films/movies`, `/api/users`).
 
-## Démarrage
+## API (via la Gateway, port 8080)
+
+| Méthode | URL |
+|---|---|
+| POST / GET / PUT / DELETE | `/api/films/movies[/{id}]` |
+| POST / GET / PATCH | `/api/films/projections[/{id}/cancel]` |
+| POST | `/api/films/projections/{id}/seats/reserve` et `/release` |
+| POST / GET / PATCH | `/api/users[/{id}/validate]`, `/api/users/{id}/deactivate` |
+
+## Démarrage (ordre impératif)
 
 ```bash
-docker compose up -d                 # MySQL + création des 5 bases
-./mvnw clean package -DskipTests     # Windows : .\mvnw.cmd
+docker compose up -d
+./mvnw clean package -DskipTests
+
+java -jar infrastructure/eureka-server/target/eureka-server-1.0.0.jar
+java -jar infrastructure/api-gateway/target/api-gateway-1.0.0.jar
 java -jar services/service-utilisateurs/target/service-utilisateurs-1.0.0.jar
 java -jar services/service-films/target/service-films-1.0.0.jar
 ```
 
-Les appels se font directement sur les ports 8081 et 8084 (pas encore de Gateway).
+Vérifications :
+
+- annuaire : <http://localhost:8761> (les 4 applications doivent être `UP`) ;
+- santé Gateway : <http://localhost:8080/actuator/health> ;
+- routage : `GET http://localhost:8080/api/films/movies`.
+
+## Preuve du load balancing
+
+Démarrer une seconde instance du même service :
+
+```bash
+java -jar services/service-films/target/service-films-1.0.0.jar --server.port=8091
+```
+
+Eureka affiche alors `SERVICE-FILMS` avec **2 instances** (`/eureka/apps`) et la Gateway
+répartit les requêtes en round-robin.
 
 ## Tests
 
@@ -54,14 +63,13 @@ Les appels se font directement sur les ports 8081 et 8084 (pas encore de Gateway
 ./mvnw test
 ```
 
-11 tests d'intégration sur H2 (sans Docker) : CRUD, validation, erreurs 404/409,
-unicité de l'email, réservation atomique et libération idempotente des places.
+11 tests d'intégration sur H2 (CRUD, validation, erreurs, stock de places).
 
 ## Jalons
 
 - **V0** ✅ Conception
-- **V1** ✅ CRUD films + utilisateurs (ce jalon)
-- **V2** Eureka + Gateway
+- **V1** ✅ CRUD films + utilisateurs
+- **V2** ✅ Eureka + Gateway (ce jalon)
 - **V3** Config Server
 - **V4** Réservations + paiements
 - **V5** Notifications RabbitMQ
