@@ -1,0 +1,47 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: service-paiements
+  config:
+    import: optional:configserver:http://localhost:8888
+  datasource:
+    url: jdbc:mysql://localhost:3306/cineresa_paiements?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    username: cineresa
+    password: cineresa
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 5000
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+  instance:
+    prefer-ip-address: true
+
+# Simulation : tout montant superieur au plafond est refuse (demonstration des compensations).
+# 100 EUR = environ 8 places a 12 EUR : une reservation de 9 ou 10 places echoue volontairement.
+cineresa:
+  paiements:
+    plafond: 100.00
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,env,metrics
+
+logging:
+  level:
+    com.cineresa.payments: DEBUG

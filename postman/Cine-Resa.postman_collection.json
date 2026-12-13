@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "Ciné-Résa — Collection (V0 → V3)",
+    "name": "Ciné-Résa — Collection (V0 → V4)",
     "description": "Collection structurée : un dossier par étape. Variables : gatewayUrl (8080), configUrl (8888), eurekaUrl (8761), plus les URL directes des services. Exécuter les dossiers dans l'ordre : les identifiants sont chaînés automatiquement.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
@@ -548,6 +548,344 @@
                 "exec": [
                   "pm.test('200 OK', () => pm.response.to.have.status(200));",
                   "pm.test('actif = false', () => pm.expect(pm.response.json().actif).to.eql(false));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 — Réservations (V4)",
+      "item": [
+        {
+          "name": "Créer une réservation (paiement inclus)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/reservations",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservations"
+              ]
+            },
+            "description": "V4 — le service valide le spectateur et la séance par Feign, réserve les places, puis encaisse avant de confirmer.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"projectionId\": \"{{projectionId}}\",\n  \"nombrePlaces\": 2,\n  \"moyen\": \"CARTE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const r = pm.response.json();",
+                  "pm.test('statut CONFIRMEE', () => pm.expect(r.statut).to.eql('CONFIRMEE'));",
+                  "pm.test('QR code généré', () => pm.expect(r.codeQR).to.be.a('string').and.not.empty);",
+                  "pm.test('montant calculé côté serveur', () => pm.expect(r.montant).to.eql(24));",
+                  "pm.collectionVariables.set('reservationId', r.id);",
+                  "pm.collectionVariables.set('paymentId', r.paymentId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lire une réservation",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/reservations/{{reservationId}}",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservations",
+                "{{reservationId}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Consultation enrichie",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/reservations/{{reservationId}}/details",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservations",
+                "{{reservationId}}",
+                "details"
+              ]
+            },
+            "description": "V4 — endpoint exigé : la réservation enrichie avec l'utilisateur, le film, la séance et le paiement."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('spectateur, film, séance et paiement agrégés', () => {",
+                  "  const d = pm.response.json();",
+                  "  pm.expect(d.spectateur.email).to.be.a('string');",
+                  "  pm.expect(d.film.titre).to.be.a('string');",
+                  "  pm.expect(d.seance.nomSalle).to.be.a('string');",
+                  "  pm.expect(d.paiement.statut).to.eql('ENCAISSE');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Places insuffisantes (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/reservations",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservations"
+              ]
+            },
+            "description": "V4 — échec côté service-films : aucune réservation partielle n'est laissée en base.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"projectionId\": \"{{projectionId}}\",\n  \"nombrePlaces\": 10,\n  \"moyen\": \"CARTE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 Conflict', () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Paiement refusé → compensation (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/reservations",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservations"
+              ]
+            },
+            "description": "Dépassement du plafond de simulation (100 €) ou stock insuffisant : les places sont libérées et la réservation reste ANNULEE.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"projectionId\": \"{{projectionId}}\",\n  \"nombrePlaces\": 10,\n  \"moyen\": \"CARTE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 Conflict', () => pm.response.to.have.status(409));",
+                  "const c = pm.response.json().code;",
+                  "pm.test('code métier explicite', () => pm.expect(['SEATS_UNAVAILABLE','PAYMENT_FAILED','MONTANT_INCOHERENT']).to.include(c));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Annuler et rembourser",
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/reservations/{{reservationId}}/cancel",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservations",
+                "{{reservationId}}",
+                "cancel"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('statut REMBOURSEE', () => pm.expect(pm.response.json().statut).to.eql('REMBOURSEE'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 — Paiements (V4)",
+      "item": [
+        {
+          "name": "Lister les paiements d'une réservation",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/payments?reservationId={{reservationId}}",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments?reservationId={{reservationId}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lire un paiement",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/payments/{{paymentId}}",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{paymentId}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Double remboursement (409)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/payments/{{paymentId}}/refund",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "{{paymentId}}",
+                "refund"
+              ]
+            },
+            "description": "À exécuter après « Annuler et rembourser » : un paiement déjà remboursé ne peut pas l'être deux fois."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 Conflict', () => pm.response.to.have.status(409));",
+                  "pm.test('code REFUND_NOT_ALLOWED', () => pm.expect(pm.response.json().code).to.eql('REFUND_NOT_ALLOWED'));"
                 ]
               }
             }

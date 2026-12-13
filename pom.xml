@@ -24,6 +24,8 @@
         <module>infrastructure/api-gateway</module>
         <module>services/service-films</module>
         <module>services/service-utilisateurs</module>
+        <module>services/service-reservations</module>
+        <module>services/service-paiements</module>
     </modules>
 
     <properties>
