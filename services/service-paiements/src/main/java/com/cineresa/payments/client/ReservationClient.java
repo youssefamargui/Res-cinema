@@ -5,6 +5,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 
 import com.cineresa.payments.client.dto.ReservationDto;
+import com.cineresa.payments.client.dto.ReservationContactDto;
 import com.cineresa.payments.remote.FeignConfig;
 
 /**
@@ -16,4 +17,7 @@ public interface ReservationClient {
 
     @GetMapping("/reservations/{id}/exists")
     ReservationDto exists(@PathVariable("id") Long id);
+
+    @GetMapping("/reservations/{id}/contact")
+    ReservationContactDto contact(@PathVariable("id") Long id);
 }

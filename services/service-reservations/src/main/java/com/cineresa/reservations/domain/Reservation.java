@@ -44,6 +44,12 @@ public class Reservation {
     @Column(nullable = false)
     private Long userId;
 
+    @Column(length = 254)
+    private String userEmail;
+
+    @Column(length = 120)
+    private String userName;
+
     /** Reference DISTANTE vers service-films (seance). */
     @Column(nullable = false)
     private Long projectionId;

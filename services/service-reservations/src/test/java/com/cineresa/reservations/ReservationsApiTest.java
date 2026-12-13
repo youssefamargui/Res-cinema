@@ -37,6 +37,7 @@ import com.cineresa.reservations.client.dto.UserDto;
 import com.cineresa.reservations.domain.Reservation;
 import com.cineresa.reservations.domain.StatutReservation;
 import com.cineresa.reservations.remote.RemoteServiceException;
+import com.cineresa.reservations.repository.OutboxEventRepository;
 import com.cineresa.reservations.repository.ReservationRepository;
 
 /**
@@ -54,6 +55,9 @@ class ReservationsApiTest {
     @Autowired
     private ReservationRepository reservationRepository;
 
+    @Autowired
+    private OutboxEventRepository outboxEventRepository;
+
     @MockBean
     private UserClient userClient;
 
@@ -66,6 +70,7 @@ class ReservationsApiTest {
     @BeforeEach
     void setUp() {
         reservationRepository.deleteAll();
+        outboxEventRepository.deleteAll();
         when(userClient.findById(1L)).thenReturn(new UserDto(1L, "Amal Benali", "amal@example.com", "SPECTATEUR", true));
         when(filmClient.findProjection(10L)).thenReturn(new ProjectionDto(10L, 5L, "Salle 3",
                 LocalDateTime.now().plusDays(3), new BigDecimal("12.00"), 120, 120, "PROGRAMMEE"));
@@ -92,6 +97,10 @@ class ReservationsApiTest {
 
         verify(filmClient).reserveSeats(eq(10L), any());
         verify(paymentClient).pay(any());
+        org.junit.jupiter.api.Assertions.assertEquals(1, outboxEventRepository.count());
+        var outboxEvent = outboxEventRepository.findAll().get(0);
+        org.junit.jupiter.api.Assertions.assertEquals("reservation.confirmed", outboxEvent.getEventType());
+        org.junit.jupiter.api.Assertions.assertTrue(outboxEvent.getPayload().contains("QR-"));
     }
 
     @Test
@@ -148,6 +157,7 @@ class ReservationsApiTest {
 
         verify(paymentClient).refund(77L);
         verify(filmClient).releaseSeats(eq(10L), any());
+        org.junit.jupiter.api.Assertions.assertEquals(1, outboxEventRepository.count());
     }
 
     @Test

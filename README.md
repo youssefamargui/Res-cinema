@@ -67,6 +67,9 @@ mvn -pl infrastructure/api-gateway spring-boot:run
 # 4. services métier
 mvn -pl services/service-utilisateurs spring-boot:run
 mvn -pl services/service-films spring-boot:run
+mvn -pl services/service-paiements spring-boot:run
+mvn -pl services/service-reservations spring-boot:run
+mvn -pl services/service-notification spring-boot:run
 ```
 
 Vérifications :
@@ -81,10 +84,9 @@ Vérifications :
 ./mvnw test          # Windows : .\mvnw.cmd test
 ```
 
-Les tests d'intégration (`FilmsApiTest`, `UsersApiTest`, 11 cas) tournent sur H2 en mémoire :
-aucun Docker ni MySQL n'est nécessaire. Ils couvrent le CRUD, la validation, les erreurs
-normalisées (404/409), l'unicité de l'email, la réservation atomique des places et la
-libération idempotente.
+Les tests d'intégration tournent sur H2 en mémoire : aucun Docker ni MySQL n'est nécessaire.
+Ils couvrent le CRUD, les erreurs normalisées, l'orchestration V4, les opérations de stock
+idempotentes, l'écriture transactionnelle des événements et la déduplication des notifications.
 
 ## 4. API (via la Gateway uniquement)
 
@@ -128,6 +130,9 @@ le remboursement (et le double remboursement refusé).
 Le paiement est **simulé** : au-delà de 100 € (soit 9 places à 12 €), l'encaissement est refusé
 volontairement afin de démontrer la compensation (libération des places, réservation `ANNULEE`).
 Le plafond se règle par `cineresa.paiements.plafond` dans `service-paiements/application.yml`.
+Le dossier Postman valide les flux REST jusqu'au paiement. Les notifications n'exposent volontairement
+aucune API métier : leur preuve se fait dans RabbitMQ, les logs de `service-notification` et sa table
+`notifications`.
 
 ## 6. Configuration externalisée (V3)
 
@@ -138,7 +143,32 @@ curl http://localhost:8081/actuator/env/cineresa.demo.source
 # -> "config-server" (cette valeur n'existe que dans config-repo/application.yml)
 ```
 
-## 7. Erreurs
+## 7. Notifications asynchrones (V5)
+
+Les services `service-reservations` et `service-paiements` écrivent chaque événement dans leur
+propre table `outbox_events`, dans la même transaction que le changement métier. Un relais publie
+ensuite vers l'exchange durable `cineresa.events` et ne marque l'événement comme publié qu'après
+confirmation et routage par RabbitMQ. Un rejeu après panne est sans effet grâce à `eventId`.
+
+`service-notification` consomme les trois routages :
+
+| Événement | File |
+|---|---|
+| `reservation.confirmed` | `notification.reservation-confirmed` |
+| `reservation.cancelled` | `notification.reservation-cancelled` |
+| `payment.refunded` | `notification.payment-refunded` |
+
+Les files sont durables et redirigent les messages rejetés après trois tentatives vers
+`cineresa.events.dlq` via `cineresa.events.dlx`. Le consommateur inscrit chaque événement dans
+`cineresa_notification.notifications` avec une contrainte unique sur `event_id`, puis écrit une
+ligne de log `[NOTIFICATION]`. Seul ce service simule l'envoi au spectateur.
+
+Pour la démonstration, démarrer RabbitMQ avec `docker compose up -d rabbitmq`, ouvrir
+<http://localhost:15672> (`guest` / `guest`), créer une réservation ou un remboursement, puis vérifier
+les files, les logs du consommateur et la table `notifications`. Les tests automatiques testent la
+topologie déclarée, l'outbox et la déduplication sur H2 ; ils ne nécessitent pas de broker.
+
+## 8. Erreurs
 
 Format unique, produit par `@RestControllerAdvice` :
 
@@ -153,7 +183,7 @@ Format unique, produit par `@RestControllerAdvice` :
 }
 ```
 
-## 8. Jalons
+## 9. Jalons
 
 | Jalon | État dans ce dépôt |
 |---|---|
@@ -161,19 +191,19 @@ Format unique, produit par `@RestControllerAdvice` :
 | V1 | `service-films` et `service-utilisateurs` complets (CRUD, DTO, validation, erreurs) |
 | V2 | `eureka-server` + `api-gateway` configurés (`lb://`, `StripPrefix`) |
 | V3 | `config-server` + `config-repo` (un fichier par service) |
-| V4 | `service-reservations` et `service-paiements` complets : Feign, calcul serveur, compensations, QR code, consultation enrichie |
-| V5 | à implémenter dans `service-notification` (squelette fourni) |
+| V4 | Feign, calcul serveur, compensations, QR code, consultation enrichie et opérations de stock idempotentes |
+| V5 | RabbitMQ, outbox transactionnelle, notifications persistées/dédupliquées et DLQ |
 | V6 | à ajouter : Resilience4j, idempotence |
 | V7 | branche dédiée depuis le tag V3, avec Kafka |
 
-## 9. État vérifié (13/12/2026)
+## 10. État vérifié (13/12/2026)
 
 Exécuté sur cette machine, avec JDK 21 et MySQL 8 dans Docker :
 
 | Vérification | Résultat |
 |---|---|
 | `./mvnw clean package` | 9 modules compilés, BUILD SUCCESS |
-| `./mvnw test` | 25 tests, 0 échec (H2, sans Docker) |
+| `./mvnw test` | 29 tests, 0 échec (H2, sans Docker) |
 | Pile complète démarrée | config-server, eureka-server, api-gateway, service-films (2 instances), service-utilisateurs, service-reservations, service-paiements |
 | `GET http://localhost:8888/service-films/default` | `server.port=8081`, `cineresa.demo.source=config-server` |
 | `GET http://localhost:8761/eureka/apps` | `SERVICE-FILMS(2)`, `SERVICE-UTILISATEURS`, `SERVICE-RESERVATIONS`, `SERVICE-PAIEMENTS`, `API-GATEWAY` |
@@ -186,10 +216,11 @@ Exécuté sur cette machine, avec JDK 21 et MySQL 8 dans Docker :
 | `POST /api/reservations` (10 places, 120 €) | 409 `PAYMENT_FAILED`, réservation `ANNULEE`, stock rendu (118) |
 | `PATCH /api/reservations/{id}/cancel` | 200 `REMBOURSEE`, paiement `REMBOURSE`, stock rendu (120) |
 | `POST /api/payments/{id}/refund` (2ᵉ fois) | 409 `REFUND_NOT_ALLOWED` |
+| Tests V5 | outbox confirmée/remboursée, doublon ignoré, DLQ déclarée durable |
 | `GET /api/films/movies/999999` | 404 `MOVIE_NOT_FOUND` |
 | `POST seats/reserve` (500 places) | 409 `SEATS_UNAVAILABLE` |
 
-## 10. Dépannage
+## 11. Dépannage
 
 | Symptôme | Cause probable | Solution |
 |---|---|---|

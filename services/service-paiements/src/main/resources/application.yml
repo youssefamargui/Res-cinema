@@ -15,6 +15,15 @@ spring:
     hibernate:
       ddl-auto: update
     open-in-view: false
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
   cloud:
     openfeign:
       client:
@@ -35,6 +44,9 @@ eureka:
 cineresa:
   paiements:
     plafond: 100.00
+  outbox:
+    enabled: true
+    poll-interval: 1000
 
 management:
   endpoints:

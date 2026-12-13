@@ -12,6 +12,10 @@ spring:
     hibernate:
       ddl-auto: create-drop
     open-in-view: false
+  rabbitmq:
+    listener:
+      simple:
+        auto-startup: false
 
 eureka:
   client:
@@ -23,3 +27,7 @@ logging:
   level:
     root: WARN
     com.cineresa: INFO
+
+cineresa:
+  outbox:
+    enabled: false

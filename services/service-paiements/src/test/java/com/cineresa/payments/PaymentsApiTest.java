@@ -22,7 +22,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import com.cineresa.payments.client.ReservationClient;
+import com.cineresa.payments.client.dto.ReservationContactDto;
 import com.cineresa.payments.client.dto.ReservationDto;
+import com.cineresa.payments.repository.OutboxEventRepository;
 import com.cineresa.payments.repository.PaymentRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -42,6 +44,9 @@ class PaymentsApiTest {
     private PaymentRepository paymentRepository;
 
     @Autowired
+    private OutboxEventRepository outboxEventRepository;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     @MockBean
@@ -50,8 +55,11 @@ class PaymentsApiTest {
     @BeforeEach
     void setUp() {
         paymentRepository.deleteAll();
+        outboxEventRepository.deleteAll();
         when(reservationClient.exists(1L)).thenReturn(new ReservationDto(1L, "CR-2026-000001", 1L, 10L,
                 2, new BigDecimal("24.00"), null, null, "EN_ATTENTE_PAIEMENT"));
+        when(reservationClient.contact(1L))
+                .thenReturn(new ReservationContactDto(1L, 1L, "amal@example.com"));
     }
 
     @Test
@@ -104,10 +112,12 @@ class PaymentsApiTest {
         mockMvc.perform(post("/payments/{id}/refund", paymentId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.statut").value("REMBOURSE"));
+        org.junit.jupiter.api.Assertions.assertEquals(1, outboxEventRepository.count());
 
         mockMvc.perform(post("/payments/{id}/refund", paymentId))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REFUND_NOT_ALLOWED"));
+        org.junit.jupiter.api.Assertions.assertEquals(1, outboxEventRepository.count());
     }
 
     @Test

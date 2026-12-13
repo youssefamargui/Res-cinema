@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.cineresa.reservations.dto.ReservationDetailsResponse;
+import com.cineresa.reservations.dto.ReservationContactResponse;
 import com.cineresa.reservations.dto.ReservationRequest;
 import com.cineresa.reservations.dto.ReservationResponse;
 import com.cineresa.reservations.dto.ReservationUpdateRequest;
@@ -47,6 +48,11 @@ public class ReservationController {
     @GetMapping("/{id}/exists")
     public ReservationResponse exists(@PathVariable Long id) {
         return reservationService.exists(id);
+    }
+
+    @GetMapping("/{id}/contact")
+    public ReservationContactResponse contact(@PathVariable Long id) {
+        return reservationService.contact(id);
     }
 
     /** Consultation enrichie : spectateur + film + seance + paiement (V4). */

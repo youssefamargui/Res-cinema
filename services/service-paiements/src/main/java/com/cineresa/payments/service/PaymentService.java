@@ -3,6 +3,7 @@ package com.cineresa.payments.service;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -34,14 +35,18 @@ public class PaymentService {
 
     private final PaymentRepository paymentRepository;
     private final ReservationClient reservationClient;
+    private final PaymentOutboxService outboxService;
 
     /** Plafond de simulation : au-dela, l'encaissement est refuse (demonstration d'echec). */
     @Value("${cineresa.paiements.plafond:1000.00}")
     private BigDecimal plafond;
 
-    public PaymentService(PaymentRepository paymentRepository, ReservationClient reservationClient) {
+    public PaymentService(PaymentRepository paymentRepository,
+                          ReservationClient reservationClient,
+                          PaymentOutboxService outboxService) {
         this.paymentRepository = paymentRepository;
         this.reservationClient = reservationClient;
+        this.outboxService = outboxService;
     }
 
     public List<PaymentResponse> findAll(Long reservationId) {
@@ -97,11 +102,17 @@ public class PaymentService {
             throw new BusinessRuleException("REFUND_NOT_ALLOWED",
                     "seul un paiement ENCAISSE peut etre rembourse (statut : " + payment.getStatut() + ")", 409);
         }
+        var contact = reservationClient.contact(payment.getReservationId());
         payment.setStatut(StatutPayment.REMBOURSE);
         payment.setDateRemboursement(LocalDateTime.now());
         log.info("remboursement du paiement {} (reservation {})", payment.getReferenceExterne(),
                 payment.getReservationId());
-        return PaymentResponse.from(paymentRepository.save(payment));
+        Payment saved = paymentRepository.save(payment);
+        outboxService.enqueueRefund(Map.of("paymentId", saved.getId(),
+                "reservationId", saved.getReservationId(),
+                "email", contact.email(),
+                "montant", saved.getMontant()));
+        return PaymentResponse.from(saved);
     }
 
     private Payment load(Long id) {

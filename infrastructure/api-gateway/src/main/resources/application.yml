@@ -43,6 +43,12 @@ spring:
             - Path=/api/payments/**
           filters:
             - StripPrefix=1
+        - id: service-notification
+          uri: lb://service-notification
+          predicates:
+            - Path=/api/notifications/**
+          filters:
+            - StripPrefix=1
 
 eureka:
   client:

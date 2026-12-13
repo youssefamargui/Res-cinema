@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Year;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -23,6 +24,7 @@ import com.cineresa.reservations.client.dto.UserDto;
 import com.cineresa.reservations.domain.Reservation;
 import com.cineresa.reservations.domain.StatutReservation;
 import com.cineresa.reservations.dto.ReservationDetailsResponse;
+import com.cineresa.reservations.dto.ReservationContactResponse;
 import com.cineresa.reservations.dto.ReservationRequest;
 import com.cineresa.reservations.dto.ReservationResponse;
 import com.cineresa.reservations.dto.ReservationUpdateRequest;
@@ -51,15 +53,18 @@ public class ReservationService {
     private final UserClient userClient;
     private final FilmClient filmClient;
     private final PaymentClient paymentClient;
+    private final ReservationOutboxService outboxService;
 
     public ReservationService(ReservationRepository reservationRepository,
                               UserClient userClient,
                               FilmClient filmClient,
-                              PaymentClient paymentClient) {
+                              PaymentClient paymentClient,
+                              ReservationOutboxService outboxService) {
         this.reservationRepository = reservationRepository;
         this.userClient = userClient;
         this.filmClient = filmClient;
         this.paymentClient = paymentClient;
+        this.outboxService = outboxService;
     }
 
     public List<ReservationResponse> findAll(Long userId) {
@@ -80,6 +85,15 @@ public class ReservationService {
         return findById(id);
     }
 
+    public ReservationContactResponse contact(Long id) {
+        Reservation reservation = load(id);
+        String email = reservation.getUserEmail();
+        if (email == null || email.isBlank()) {
+            email = userClient.findById(reservation.getUserId()).email();
+        }
+        return new ReservationContactResponse(reservation.getId(), reservation.getUserId(), email);
+    }
+
     /**
      * Scenario nominal V4 avec compensations.
      */
@@ -95,6 +109,7 @@ public class ReservationService {
             throw new BusinessRuleException("SCREENING_CANCELLED",
                     "la seance " + request.projectionId() + " est annulee", 409);
         }
+        MovieDto film = filmClient.findMovie(seance.filmId());
 
         // RG-01 : le montant est calcule cote serveur, jamais fourni par le client
         BigDecimal montant = seance.tarifUnitaire()
@@ -111,6 +126,8 @@ public class ReservationService {
             reservation = reservationRepository.save(Reservation.builder()
                     .reference(reference)
                     .userId(request.userId())
+                    .userEmail(spectateur.email())
+                    .userName(spectateur.nom())
                     .projectionId(request.projectionId())
                     .nombrePlaces(request.nombrePlaces())
                     .montant(montant)
@@ -141,12 +158,48 @@ public class ReservationService {
             }
 
             reservation.setPaymentId(paiement.id());
-            confirmer(reservation);
+            try {
+                confirmer(reservation, seance, film);
+            } catch (RuntimeException confirmationFailure) {
+                RemoteServiceException compensationError = new RemoteServiceException(
+                        503, "CONFIRMATION_FAILED",
+                        "la confirmation a échoué après l'encaissement, compensation lancée");
+                compensationError.addSuppressed(confirmationFailure);
+                try {
+                    PaymentDto remboursement = paymentClient.refund(paiement.id());
+                    if (!"REMBOURSE".equals(remboursement.statut())) {
+                        throw new IllegalStateException("le remboursement n'a pas été confirmé");
+                    }
+                } catch (RuntimeException refundFailure) {
+                    compensationError.addSuppressed(refundFailure);
+                    throw compensationError;
+                }
+
+                try {
+                    libererPlaces(reservation.getProjectionId(), reservation.getNombrePlaces(),
+                            reservation.getReference(), reservation.getReference() + ":confirmation-failure");
+                } catch (RuntimeException releaseFailure) {
+                    compensationError.addSuppressed(releaseFailure);
+                    log.error("libération des places impossible après remboursement de {}: {}",
+                            reservation.getReference(), releaseFailure.getMessage());
+                }
+                reservation.changerStatut(StatutReservation.REMBOURSEE);
+                try {
+                    outboxService.saveWithEvent(reservation, "reservation.cancelled", "reservation.cancelled",
+                            cancellationEvent(reservation, "CONFIRMATION_FAILED"));
+                } catch (RuntimeException persistenceFailure) {
+                    compensationError.addSuppressed(persistenceFailure);
+                }
+                throw compensationError;
+            }
             log.info("reservation {} confirmee ({} places, {} EUR)",
                     reservation.getReference(), reservation.getNombrePlaces(), montant);
             return ReservationResponse.from(reservation);
 
         } catch (RemoteServiceException ex) {
+            if ("CONFIRMATION_FAILED".equals(ex.getCode())) {
+                throw ex;
+            }
             // paiement indisponible ou en erreur : compensation puis remontee de l'erreur
             try {
                 annuler(reservation, "service de paiement indisponible : " + ex.getMessage(),
@@ -208,8 +261,10 @@ public class ReservationService {
         reservation.changerStatut(reservation.getPaymentId() == null
                 ? StatutReservation.ANNULEE
                 : StatutReservation.REMBOURSEE);
+        outboxService.saveWithEvent(reservation, "reservation.cancelled", "reservation.cancelled",
+                cancellationEvent(reservation, "USER_CANCELLED"));
         log.info("reservation {} annulee -> {}", reservation.getReference(), reservation.getStatut());
-        return ReservationResponse.from(reservationRepository.save(reservation));
+        return ReservationResponse.from(reservation);
     }
 
     /**
@@ -241,10 +296,20 @@ public class ReservationService {
 
     // ------------------------------------------------------------------ interne
 
-    private void confirmer(Reservation reservation) {
+    private void confirmer(Reservation reservation, ProjectionDto projection, MovieDto film) {
         reservation.setCodeQR("QR-" + UUID.randomUUID().toString().toUpperCase(Locale.ROOT));
         reservation.changerStatut(StatutReservation.CONFIRMEE);
-        reservationRepository.save(reservation);
+        outboxService.saveWithEvent(reservation, "reservation.confirmed", "reservation.confirmed",
+                Map.of("reservationId", reservation.getId(),
+                        "userId", reservation.getUserId(),
+                        "email", reservation.getUserEmail(),
+                        "nomSpectateur", reservation.getUserName(),
+                        "filmTitre", film.titre(),
+                        "nomSalle", projection.nomSalle(),
+                        "dateHeure", projection.dateHeure(),
+                        "nombrePlaces", reservation.getNombrePlaces(),
+                        "montant", reservation.getMontant(),
+                        "codeQR", reservation.getCodeQR()));
     }
 
     /**
@@ -255,8 +320,22 @@ public class ReservationService {
         libererPlaces(reservation.getProjectionId(), reservation.getNombrePlaces(), reservation.getReference(),
                 operationId);
         reservation.changerStatut(StatutReservation.ANNULEE);
-        reservationRepository.save(reservation);
+        outboxService.saveWithEvent(reservation, "reservation.cancelled", "reservation.cancelled",
+                cancellationEvent(reservation, motif));
         log.warn("reservation {} annulee : {}", reservation.getReference(), motif);
+    }
+
+    private Map<String, Object> cancellationEvent(Reservation reservation, String motif) {
+        String email = reservation.getUserEmail();
+        if (email == null || email.isBlank()) {
+            email = userClient.findById(reservation.getUserId()).email();
+        }
+        return Map.of("reservationId", reservation.getId(),
+                "userId", reservation.getUserId(),
+                "email", email,
+                "motif", motif,
+                "montantRembourse", reservation.getPaymentId() == null
+                        ? BigDecimal.ZERO : reservation.getMontant());
     }
 
     private void libererPlaces(Long projectionId, int nombrePlaces, String reference, String operationId) {
