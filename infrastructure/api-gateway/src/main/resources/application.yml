@@ -31,6 +31,24 @@ spring:
             - Path=/api/users/**
           filters:
             - StripPrefix=1
+        - id: service-reservations
+          uri: lb://service-reservations
+          predicates:
+            - Path=/api/reservations/**
+          filters:
+            - StripPrefix=1
+        - id: service-paiements
+          uri: lb://service-paiements
+          predicates:
+            - Path=/api/payments/**
+          filters:
+            - StripPrefix=1
+        - id: service-notification
+          uri: lb://service-notification
+          predicates:
+            - Path=/api/notifications/**
+          filters:
+            - StripPrefix=1
 
 eureka:
   client:

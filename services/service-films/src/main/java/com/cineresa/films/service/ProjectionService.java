@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.cineresa.films.domain.Projection;
+import com.cineresa.films.domain.SeatOperation;
 import com.cineresa.films.domain.StatutProjection;
 import com.cineresa.films.dto.AvailabilityResponse;
 import com.cineresa.films.dto.ProjectionRequest;
@@ -15,6 +16,7 @@ import com.cineresa.films.exception.BusinessRuleException;
 import com.cineresa.films.exception.ResourceNotFoundException;
 import com.cineresa.films.repository.MovieRepository;
 import com.cineresa.films.repository.ProjectionRepository;
+import com.cineresa.films.repository.SeatOperationRepository;
 
 @Service
 @Transactional(readOnly = true)
@@ -22,10 +24,14 @@ public class ProjectionService {
 
     private final ProjectionRepository projectionRepository;
     private final MovieRepository movieRepository;
+    private final SeatOperationRepository seatOperationRepository;
 
-    public ProjectionService(ProjectionRepository projectionRepository, MovieRepository movieRepository) {
+    public ProjectionService(ProjectionRepository projectionRepository,
+                             MovieRepository movieRepository,
+                             SeatOperationRepository seatOperationRepository) {
         this.projectionRepository = projectionRepository;
         this.movieRepository = movieRepository;
+        this.seatOperationRepository = seatOperationRepository;
     }
 
     public List<ProjectionResponse> findAll(Long filmId, StatutProjection statut) {
@@ -118,27 +124,67 @@ public class ProjectionService {
      */
     @Transactional
     public AvailabilityResponse reserveSeats(Long id, SeatChangeRequest request) {
-        Projection projection = loadProjection(id);
+        return applySeatChange(id, request, "RESERVE");
+    }
+
+    @Transactional
+    public AvailabilityResponse releaseSeats(Long id, SeatChangeRequest request) {
+        return applySeatChange(id, request, "RELEASE");
+    }
+
+    private AvailabilityResponse applySeatChange(Long id, SeatChangeRequest request, String operationType) {
+        Projection projection = projectionRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResourceNotFoundException("PROJECTION_NOT_FOUND",
+                        "aucune séance avec l'identifiant " + id));
+        String operationId = request.effectiveOperationId(operationType);
+        SeatOperation previous = seatOperationRepository.findByProjectionIdAndOperationId(id, operationId)
+                .orElse(null);
+        if (previous != null) {
+            if (!previous.getOperationType().equals(operationType)
+                    || previous.getSeatCount() != request.nombrePlaces()
+                    || !previous.getReservationReference().equals(request.reference())) {
+                throw new BusinessRuleException("IDEMPOTENCY_KEY_REUSED",
+                        "l'identifiant d'opération a déjà été utilisé avec une autre requête", 409);
+            }
+            return AvailabilityResponse.from(projection);
+        }
+
+        if ("RESERVE".equals(operationType)) {
+            reserveSeats(projection, request.nombrePlaces());
+        } else {
+            releaseSeats(projection, request.nombrePlaces());
+        }
+        projectionRepository.save(projection);
+        seatOperationRepository.save(SeatOperation.builder()
+                .projectionId(id)
+                .operationId(operationId)
+                .reservationReference(request.reference())
+                .operationType(operationType)
+                .seatCount(request.nombrePlaces())
+                .build());
+        return AvailabilityResponse.from(projection);
+    }
+
+    private void reserveSeats(Projection projection, int numberOfSeats) {
         if (projection.getStatut() == StatutProjection.ANNULEE) {
             throw new BusinessRuleException("SCREENING_CANCELLED", "la séance est annulée", 409);
         }
-        int updated = projectionRepository.reserveSeats(id, request.nombrePlaces(), StatutProjection.PROGRAMMEE);
-        if (updated == 0) {
+        if (projection.getPlacesRestantes() < numberOfSeats) {
             throw new BusinessRuleException("SEATS_UNAVAILABLE",
-                    "places insuffisantes : demandé " + request.nombrePlaces()
+                    "places insuffisantes : demandé " + numberOfSeats
                             + ", disponible " + projection.getPlacesRestantes(), 409);
         }
-        return AvailabilityResponse.from(loadProjection(id));
+        projection.setPlacesRestantes(projection.getPlacesRestantes() - numberOfSeats);
     }
 
-    /**
-     * Libération idempotente des places (compensation V4).
-     */
-    @Transactional
-    public AvailabilityResponse releaseSeats(Long id, SeatChangeRequest request) {
-        loadProjection(id);
-        projectionRepository.releaseSeats(id, request.nombrePlaces());
-        return AvailabilityResponse.from(loadProjection(id));
+    private void releaseSeats(Projection projection, int numberOfSeats) {
+        int seatsReserved = projection.getPlacesTotales() - projection.getPlacesRestantes();
+        if (numberOfSeats > seatsReserved) {
+            throw new BusinessRuleException("SEAT_RELEASE_EXCEEDS_RESERVED",
+                    "impossible de libérer " + numberOfSeats + " places alors que " + seatsReserved
+                            + " sont réservées", 409);
+        }
+        projection.setPlacesRestantes(projection.getPlacesRestantes() + numberOfSeats);
     }
 
     private Projection loadProjection(Long id) {
