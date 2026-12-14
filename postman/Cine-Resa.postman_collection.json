@@ -321,6 +321,96 @@
           ]
         },
         {
+          "name": "Créer une séance à faible capacité (5 places)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/films/projections",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "films",
+                "projections"
+              ]
+            },
+            "description": "Séance de 5 places : permet de prouver le 409 SEATS_UNAVAILABLE côté réservation (10 places maximum par demande).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"filmId\": \"{{movieId}}\",\n  \"nomSalle\": \"Salle 4\",\n  \"dateHeure\": \"2027-01-16T18:00:00\",\n  \"tarifUnitaire\": 12.0,\n  \"placesTotales\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('smallProjectionId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Créer une séance premium (600 EUR la place)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/films/projections",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "films",
+                "projections"
+              ]
+            },
+            "description": "Séance chère : 2 places dépassent le plafond de paiement de 1000 EUR et déclenchent la compensation.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"filmId\": \"{{movieId}}\",\n  \"nomSalle\": \"Salle 5\",\n  \"dateHeure\": \"2027-01-17T21:00:00\",\n  \"tarifUnitaire\": 600.0,\n  \"placesTotales\": 10\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('premiumProjectionId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Places insuffisantes (409)",
           "request": {
             "method": "POST",
@@ -396,7 +486,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"nom\": \"Amal Benali\",\n  \"email\": \"amal@example.com\",\n  \"role\": \"SPECTATEUR\",\n  \"actif\": true\n}",
+              "raw": "{\n  \"nom\": \"Amal Benali\",\n  \"email\": \"amal.{{$guid}}@example.com\",\n  \"role\": \"SPECTATEUR\",\n  \"actif\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -411,7 +501,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('201 Created', () => pm.response.to.have.status(201));",
-                  "pm.collectionVariables.set('userId', pm.response.json().id);"
+                  "pm.collectionVariables.set('userId', pm.response.json().id);",
+                  "pm.collectionVariables.set('userEmail', pm.response.json().email);"
                 ]
               }
             }
@@ -440,7 +531,7 @@
             "description": "",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"nom\": \"Autre\",\n  \"email\": \"amal@example.com\",\n  \"role\": \"SPECTATEUR\"\n}",
+              "raw": "{\n  \"nom\": \"Autre\",\n  \"email\": \"{{userEmail}}\",\n  \"role\": \"SPECTATEUR\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -522,19 +613,63 @@
           ]
         },
         {
+          "name": "Créer un spectateur à désactiver",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/users",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "users"
+              ]
+            },
+            "description": "Spectateur jetable : la désactivation ne doit pas toucher celui utilisé par les réservations.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nom\": \"Sami Desactive\",\n  \"email\": \"desactive.{{$guid}}@example.com\",\n  \"role\": \"SPECTATEUR\",\n  \"actif\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('inactiveUserId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Désactiver un utilisateur",
           "request": {
             "method": "PATCH",
             "header": [],
             "url": {
-              "raw": "{{gatewayUrl}}/api/users/{{userId}}/deactivate",
+              "raw": "{{gatewayUrl}}/api/users/{{inactiveUserId}}/deactivate",
               "host": [
                 "{{gatewayUrl}}"
               ],
               "path": [
                 "api",
                 "users",
-                "{{userId}}",
+                "{{inactiveUserId}}",
                 "deactivate"
               ]
             },
@@ -703,10 +838,10 @@
                 "reservations"
               ]
             },
-            "description": "V4 — échec côté service-films : aucune réservation partielle n'est laissée en base.",
+            "description": "V4 — la séance de test ne compte que 5 places : une demande de 10 échoue (validation respectée) et aucune réservation partielle n'est laissée en base.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"projectionId\": \"{{projectionId}}\",\n  \"nombrePlaces\": 10,\n  \"moyen\": \"CARTE\"\n}",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"projectionId\": \"{{smallProjectionId}}\",\n  \"nombrePlaces\": 10,\n  \"moyen\": \"CARTE\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -750,10 +885,10 @@
                 "reservations"
               ]
             },
-            "description": "Dépassement du plafond de simulation (100 €) ou stock insuffisant : les places sont libérées et la réservation reste ANNULEE.",
+            "description": "Séance premium à 600 EUR : 2 places = 1200 EUR, au-delà du plafond de 1000 EUR. Le paiement est refusé, les places libérées et la réservation reste ANNULEE.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"projectionId\": \"{{projectionId}}\",\n  \"nombrePlaces\": 10,\n  \"moyen\": \"CARTE\"\n}",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"projectionId\": \"{{premiumProjectionId}}\",\n  \"nombrePlaces\": 2,\n  \"moyen\": \"CARTE\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -945,9 +1080,12 @@
             "url": {
               "raw": "{{configUrl}}/actuator/health",
               "host": [
-                "health"
+                "{{configUrl}}"
               ],
-              "path": []
+              "path": [
+                "actuator",
+                "health"
+              ]
             },
             "description": "Port 8888."
           },
@@ -971,9 +1109,12 @@
             "url": {
               "raw": "{{eurekaUrl}}/actuator/health",
               "host": [
-                "health"
+                "{{eurekaUrl}}"
               ],
-              "path": []
+              "path": [
+                "actuator",
+                "health"
+              ]
             },
             "description": "Port 8761."
           },
@@ -1007,9 +1148,12 @@
             "url": {
               "raw": "{{configUrl}}/service-films/default",
               "host": [
-                "default"
+                "{{configUrl}}"
               ],
-              "path": []
+              "path": [
+                "service-films",
+                "default"
+              ]
             },
             "description": "V3 — configuration externalisée."
           },
@@ -1022,7 +1166,7 @@
                   "pm.test('200 OK', () => pm.response.to.have.status(200));",
                   "const j = pm.response.json(); const flat = {};",
                   "j.propertySources.forEach(s => Object.assign(flat, s.source));",
-                  "pm.test('port 8081 servi par le Config Server', () => pm.expect(flat['server.port']).to.eql('8081'));",
+                  "pm.test('port 8081 servi par le Config Server', () => pm.expect(String(flat['server.port'])).to.eql('8081'));",
                   "pm.test('marqueur V3 présent', () => pm.expect(flat['cineresa.demo.source']).to.eql('config-server'));"
                 ]
               }
@@ -1042,9 +1186,12 @@
             "url": {
               "raw": "{{eurekaUrl}}/eureka/apps",
               "host": [
-                "apps"
+                "{{eurekaUrl}}"
               ],
-              "path": []
+              "path": [
+                "eureka",
+                "apps"
+              ]
             },
             "description": "V2 — Service Discovery et load balancing."
           },
@@ -1055,10 +1202,12 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('200 OK', () => pm.response.to.have.status(200));",
-                  "const apps = pm.response.json().applications.application;",
+                  "const source = pm.response.json().applications.application;",
+                  "const apps = Array.isArray(source) ? source : [source];",
                   "const noms = apps.map(a => a.name);",
                   "pm.test('service-films découvert', () => pm.expect(noms).to.include('SERVICE-FILMS'));",
-                  "pm.test('service-reservations découvert', () => pm.expect(noms).to.include('SERVICE-RESERVATIONS'));"
+                  "pm.test('service-reservations découvert', () => pm.expect(noms).to.include('SERVICE-RESERVATIONS'));",
+                  "pm.test('service-notification découvert', () => pm.expect(noms).to.include('SERVICE-NOTIFICATION'));"
                 ]
               }
             }
@@ -1072,9 +1221,11 @@
             "url": {
               "raw": "{{filmsUrl}}/actuator/env/cineresa.demo.source",
               "host": [
-                "env"
+                "{{filmsUrl}}"
               ],
               "path": [
+                "actuator",
+                "env",
                 "cineresa.demo.source"
               ]
             },
@@ -1088,6 +1239,345 @@
                 "exec": [
                   "pm.test('200 OK', () => pm.response.to.have.status(200));",
                   "pm.test('valeur issue du Config Server', () => pm.expect(pm.response.json().property.value).to.eql('config-server'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "08 — Preuves V5/V6 (idempotence)",
+      "description": "V6 — la clé est générée par le script de la première requête puis réutilisée : rejeu = même ressource, corps différent = 409. V5 — les notifications sont écrites en base par le consommateur ; les files RabbitMQ doivent rester vides. Contrôle SQL complémentaire : SELECT event_type, recipient, content FROM cineresa_notification.notifications ORDER BY id;",
+      "item": [
+        {
+          "name": "V6 — Créer avec une clé neuve",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/reservations",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservations"
+              ]
+            },
+            "description": "Une clé UUID neuve est générée à chaque exécution, puis conservée dans la variable idempotencyKey pour les deux requêtes suivantes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"projectionId\": \"{{projectionId}}\",\n  \"nombrePlaces\": 2,\n  \"moyen\": \"CARTE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const r = pm.response.json();",
+                  "pm.test('statut CONFIRMEE', () => pm.expect(r.statut).to.eql('CONFIRMEE'));",
+                  "pm.collectionVariables.set('reservationId', r.id);",
+                  "pm.collectionVariables.set('paymentId', r.paymentId);",
+                  "pm.collectionVariables.set('replayedReservationId', r.id);",
+                  "pm.collectionVariables.set('replayedReference', r.reference);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "V6 — Rejeu : même clé, même corps",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/reservations",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservations"
+              ]
+            },
+            "description": "La réponse enregistrée est rejouée : aucun second appel distant, aucune seconde ligne en base.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"projectionId\": \"{{projectionId}}\",\n  \"nombrePlaces\": 2,\n  \"moyen\": \"CARTE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created (réponse rejouée)', () => pm.response.to.have.status(201));",
+                  "const r = pm.response.json();",
+                  "pm.test('même identifiant de réservation', () => pm.expect(String(r.id)).to.eql(String(pm.collectionVariables.get('replayedReservationId'))));",
+                  "pm.test('même référence', () => pm.expect(r.reference).to.eql(pm.collectionVariables.get('replayedReference')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "V6 — Même clé, corps différent (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/reservations",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservations"
+              ]
+            },
+            "description": "La clé est réutilisée avec un corps différent : le service refuse pour ne pas créer un second effet métier.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"projectionId\": \"{{projectionId}}\",\n  \"nombrePlaces\": 3,\n  \"moyen\": \"CARTE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 Conflict', () => pm.response.to.have.status(409));",
+                  "pm.test('code IDEMPOTENCY_KEY_REUSED', () => pm.expect(pm.response.json().code).to.eql('IDEMPOTENCY_KEY_REUSED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "V6 — Sans en-tête Idempotency-Key (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/reservations",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservations"
+              ]
+            },
+            "description": "L'en-tête est obligatoire : son absence est refusée avant tout effet métier.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"projectionId\": \"{{projectionId}}\",\n  \"nombrePlaces\": 1,\n  \"moyen\": \"CARTE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+                  "pm.test('code INVALID_IDEMPOTENCY_KEY', () => pm.expect(pm.response.json().code).to.eql('INVALID_IDEMPOTENCY_KEY'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "V5 — Files RabbitMQ (consommateurs actifs, DLQ vide)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Basic Z3Vlc3Q6Z3Vlc3Q="
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:15672/api/queues",
+              "host": [
+                "localhost"
+              ],
+              "port": "15672",
+              "path": [
+                "api",
+                "queues"
+              ]
+            },
+            "description": "API de management RabbitMQ (guest/guest). Après traitement, les trois files sont vidées et la DLQ reste vide."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const files = pm.response.json();",
+                  "const nomme = (n) => files.find(q => q.name === n);",
+                  "pm.test('file reservation.confirmed consommée', () => pm.expect(nomme('notification.reservation-confirmed')).to.not.be.undefined);",
+                  "pm.test('file reservation.cancelled consommée', () => pm.expect(nomme('notification.reservation-cancelled')).to.not.be.undefined);",
+                  "pm.test('file payment.refunded consommée', () => pm.expect(nomme('notification.payment-refunded')).to.not.be.undefined);",
+                  "pm.test('un consommateur par file', () => {",
+                  "  [nomme('notification.reservation-confirmed'), nomme('notification.reservation-cancelled'), nomme('notification.payment-refunded')].forEach(q => pm.expect(q.consumers).to.be.above(0));",
+                  "});",
+                  "pm.test('DLQ vide', () => pm.expect(nomme('cineresa.events.dlq').messages).to.eql(0));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "09 — Preuve V6 résilience (films arrêté)",
+      "description": "À exécuter service-films arrêté : le Retry épuise ses tentatives, le Circuit Breaker s'ouvre et l'appelant reçoit un 503 sans réservation partielle. Relancer ensuite service-films.",
+      "item": [
+        {
+          "name": "V6 — Création avec films indisponible (503)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/reservations",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservations"
+              ]
+            },
+            "description": "Aucune place n'est réservée et aucune réservation n'est persistée : l'échec distant est traduit en 503.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"projectionId\": \"{{projectionId}}\",\n  \"nombrePlaces\": 1,\n  \"moyen\": \"CARTE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('503 Service Unavailable', () => pm.response.to.have.status(503));",
+                  "pm.test('code DEPENDENCY_UNAVAILABLE', () => pm.expect(pm.response.json().code).to.eql('DEPENDENCY_UNAVAILABLE'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "V6 — Détails avec films indisponible (503)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/api/reservations/{{reservationId}}/details",
+              "host": [
+                "{{gatewayUrl}}"
+              ],
+              "path": [
+                "api",
+                "reservations",
+                "{{reservationId}}",
+                "details"
+              ]
+            },
+            "description": "Lecture enrichie : l'appel Feign échoue, le fallback renvoie 503 au lieu d'une réponse partielle."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('503 Service Unavailable', () => pm.response.to.have.status(503));"
                 ]
               }
             }
@@ -1110,6 +1600,10 @@
       "value": "http://localhost:8761"
     },
     {
+      "key": "filmsUrl",
+      "value": "http://localhost:8081"
+    },
+    {
       "key": "movieId",
       "value": "1"
     },
@@ -1118,8 +1612,24 @@
       "value": "1"
     },
     {
+      "key": "smallProjectionId",
+      "value": ""
+    },
+    {
+      "key": "premiumProjectionId",
+      "value": ""
+    },
+    {
       "key": "userId",
       "value": "1"
+    },
+    {
+      "key": "userEmail",
+      "value": ""
+    },
+    {
+      "key": "inactiveUserId",
+      "value": ""
     },
     {
       "key": "reservationId",
@@ -1128,6 +1638,18 @@
     {
       "key": "paymentId",
       "value": "1"
+    },
+    {
+      "key": "idempotencyKey",
+      "value": ""
+    },
+    {
+      "key": "replayedReservationId",
+      "value": ""
+    },
+    {
+      "key": "replayedReference",
+      "value": ""
     }
   ]
 }
