@@ -125,20 +125,30 @@ Importer :
 - `postman/Cine-Resa.local.postman_environment.json`
 
 Sélectionner l'environnement **Ciné-Résa — local**, puis exécuter les dossiers dans l'ordre
-(01 → 07). Les identifiants (`movieId`, `projectionId`, `userId`, `reservationId`, `paymentId`)
-sont chaînés automatiquement : le dossier 04 crée une réservation payée, le dossier 05 vérifie
-le remboursement (et le double remboursement refusé).
+(01 → 08). Les identifiants (`movieId`, `projectionId`, `smallProjectionId`…) sont chaînés
+automatiquement : le dossier 04 crée une réservation payée puis la rembourse, le dossier 05 vérifie
+le double remboursement refusé, le dossier 08 rejoue une création idempotente et contrôle les files
+RabbitMQ.
+
+Le dossier **09** se lance séparément, `service-films` arrêté : il prouve le `503`
+`DEPENDENCY_UNAVAILABLE` sur la création et sur la consultation enrichie.
+
+Validation complète en ligne de commande, pile démarrée :
+
+```bash
+npx newman run postman/Cine-Resa.postman_collection.json -e postman/Cine-Resa.local.postman_environment.json
+```
 
 Les créations de réservation et de paiement exigent un en-tête `Idempotency-Key` au format UUID.
-La collection génère une clé unique par requête; renvoyer manuellement la même clé et le même corps
-rejoue la réponse initiale, tandis qu'un corps différent renvoie `409 IDEMPOTENCY_KEY_REUSED`.
+La collection génère une clé unique par requête; le dossier 08 conserve volontairement la clé pour
+rejouer la même création (même réponse, aucune seconde ressource) puis la réutilise avec un corps
+différent (`409 IDEMPOTENCY_KEY_REUSED`).
 
-Le paiement est **simulé** : au-delà de 100 € (soit 9 places à 12 €), l'encaissement est refusé
-volontairement afin de démontrer la compensation (libération des places, réservation `ANNULEE`).
-Le plafond se règle par `cineresa.paiements.plafond` dans `service-paiements/application.yml`.
-Le dossier Postman valide les flux REST jusqu'au paiement. Les notifications n'exposent volontairement
-aucune API métier : leur preuve se fait dans RabbitMQ, les logs de `service-notification` et sa table
-`notifications`.
+Le paiement est **simulé** : au-delà de 1000 € (par exemple 2 places de la séance premium à 600 €),
+l'encaissement est refusé volontairement afin de démontrer la compensation (libération des places,
+réservation `ANNULEE`). Le plafond se règle par `cineresa.paiements.plafond` dans
+`service-paiements/application.yml`. Les notifications n'exposent volontairement aucune API métier :
+leur preuve se fait dans RabbitMQ, les logs de `service-notification` et sa table `notifications`.
 
 ## 6. Configuration externalisée (V3)
 
@@ -148,6 +158,9 @@ Les fichiers de `config-repo/` sont servis par le Config Server. Preuve de charg
 curl http://localhost:8081/actuator/env/cineresa.demo.source
 # -> "config-server" (cette valeur n'existe que dans config-repo/application.yml)
 ```
+
+L'endpoint `env` masque les valeurs par défaut depuis Spring Boot 3.3 ; `service-films` active donc
+`management.endpoint.env.show-values: always` dans le seul but de cette démonstration.
 
 ## 7. Notifications asynchrones (V5)
 
@@ -191,10 +204,12 @@ Format unique, produit par `@RestControllerAdvice` :
 
 ## 9. Résilience et idempotence (V6)
 
-Les appels Feign de lecture vers films, utilisateurs, paiements et réservations sont protégés par
-Circuit Breaker et Retry configurables. Les délais de connexion/lecture sont définis par client dans
-`application.yml` et `config-repo/`. Les transitions sont journalisées; les endpoints de diagnostic
-sont exposés sur chaque service :
+Les appels Feign de lecture **et d'écriture** (validation spectateur, séance, film, réservation de
+places, encaissement, remboursement) passent par `RemoteCallProtector` : Circuit Breaker et Retry
+configurables par dépendance (`films`, `utilisateurs`, `paiements`). Les délais de connexion/lecture
+sont définis par client dans `application.yml` et `config-repo/`. Une dépendance absente du registre
+ou injoignable produit un `503 DEPENDENCY_UNAVAILABLE`, jamais un `500`. Les transitions sont
+journalisées; les endpoints de diagnostic sont exposés sur chaque service :
 
 ```text
 /actuator/circuitbreakers
@@ -229,7 +244,8 @@ Exécuté sur cette machine, avec JDK 21 et MySQL 8 dans Docker :
 | Vérification | Résultat |
 |---|---|
 | `./mvnw clean package` | 9 modules compilés, BUILD SUCCESS |
-| `./mvnw clean verify` | 36 tests, 0 échec (H2, sans Docker) |
+| `./mvnw clean test` | 36 tests, 0 échec (H2, sans Docker) |
+| Collection Postman (newman) | 39 requêtes / 70 assertions, 0 échec (dossiers 01→08, puis 09 `service-films` arrêté) |
 | Pile complète démarrée | config-server, eureka-server, api-gateway, service-films, service-utilisateurs, service-reservations, service-paiements, service-notification, RabbitMQ |
 | `GET http://localhost:8888/service-films/default` | `server.port=8081`, `cineresa.demo.source=config-server` |
 | `GET http://localhost:8761/eureka/apps` | `SERVICE-FILMS`, `SERVICE-UTILISATEURS`, `SERVICE-RESERVATIONS`, `SERVICE-PAIEMENTS`, `SERVICE-NOTIFICATION`, `API-GATEWAY` |
@@ -239,7 +255,7 @@ Exécuté sur cette machine, avec JDK 21 et MySQL 8 dans Docker :
 | `POST /api/users` via Gateway | 201, puis `/validate` → 200 |
 | `POST /api/reservations` (2 places, 24 €) | 201 `CONFIRMEE`, codeQR généré, paiement `ENCAISSE` |
 | `GET /api/reservations/{id}/details` | spectateur + film + séance + paiement agrégés |
-| `POST /api/reservations` (10 places, 120 €) | 409 `PAYMENT_FAILED`, réservation `ANNULEE`, stock rendu (118) |
+| `POST /api/reservations` (séance premium, 2 places à 600 €) | 409 `PAYMENT_FAILED`, réservation `ANNULEE`, stock rendu |
 | `PATCH /api/reservations/{id}/cancel` | 200 `REMBOURSEE`, paiement `REMBOURSE`, stock rendu (120) |
 | `POST /api/payments/{id}/refund` (2ᵉ fois) | 409 `REFUND_NOT_ALLOWED` |
 | V5 — `POST /api/reservations` puis attente du relais | 1 notification `reservation.confirmed` avec le QR code, `outbox_events.published_at` renseigné |
@@ -248,6 +264,8 @@ Exécuté sur cette machine, avec JDK 21 et MySQL 8 dans Docker :
 | V6 — `POST /api/reservations` rejoué avec la même `Idempotency-Key` | même `id`, une seule ligne en base, aucun second appel distant |
 | V6 — même clé avec un corps différent | 409 `IDEMPOTENCY_KEY_REUSED` |
 | V6 — `service-films` arrêté | 503 `DEPENDENCY_UNAVAILABLE` (retry puis circuit ouvert), aucune réservation partielle |
+| V6 — `service-paiements` arrêté | 503 `DEPENDENCY_UNAVAILABLE`, compensation puis réservation `ANNULEE` |
+| V6 — événement d'outbox > 255 octets | payload stocké intégralement (`TEXT`), relais et notification aboutis |
 | Tests V5 | outbox confirmée/remboursée, doublon ignoré, DLQ déclarée durable |
 | Tests V6 | rejeu succès/erreur, conflit de clé, 3 tentatives Retry, circuit `OPEN`, fallback 503 |
 | `GET /api/films/movies/999999` | 404 `MOVIE_NOT_FOUND` |
