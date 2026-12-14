@@ -31,6 +31,10 @@ management:
     web:
       exposure:
         include: health,info,env,metrics
+  endpoint:
+    env:
+      # demonstration V3 : la valeur chargee depuis le Config Server doit rester lisible
+      show-values: always
 
 logging:
   level:
