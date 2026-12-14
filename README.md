@@ -11,6 +11,13 @@ réservations et les remboursements.
 
 ## 1. Architecture
 
+### Vue d'ensemble
+
+L'image ci-dessous est intégrée depuis le dossier `docs/`. Elle présente les services, les
+infrastructures et leurs échanges.
+
+![Architecture globale de Ciné-Résa](docs/architecture-globale.png)
+
 | Composant | Port | Rôle | Jalon |
 |---|---|---|---|
 | config-server | 8888 | Configuration externalisée (`config-repo/`) | V3 |
@@ -29,6 +36,34 @@ Une base par service : `cineresa_films`, `cineresa_utilisateurs`, `cineresa_rese
 `cineresa_paiements`, `cineresa_notification`. Les services réservations et paiements stockent aussi
 les clés et réponses idempotentes dans leur propre base. Aucune clé étrangère inter-services : `userId`,
 `projectionId`, `reservationId` sont des identifiants validés par OpenFeign.
+
+### Diagrammes de conception
+
+Les images et leurs sources PlantUML sont dans [`docs/`](docs/). Les diagrammes de classes montrent
+la structure métier de chaque service; la séquence V4 illustre le scénario de réservation.
+
+![Séquence V4 : réservation](docs/sequence-v4.png)
+
+<details>
+<summary>Diagrammes de classes des services</summary>
+
+#### Films
+
+![Diagramme de classes — films](docs/classes-films.png)
+
+#### Utilisateurs
+
+![Diagramme de classes — utilisateurs](docs/classes-utilisateurs.png)
+
+#### Réservations
+
+![Diagramme de classes — réservations](docs/classes-reservations.png)
+
+#### Paiements
+
+![Diagramme de classes — paiements](docs/classes-paiements.png)
+
+</details>
 
 ## 2. Prérequis
 
@@ -226,16 +261,36 @@ Une même clé et un même corps rejouent la réponse; une clé associée à un 
 
 ## 10. Jalons
 
-| Jalon | État dans ce dépôt |
-|---|---|
-| V0 | `docs/` : architecture, 4 diagrammes de classes, séquence V4 |
-| V1 | `service-films` et `service-utilisateurs` complets (CRUD, DTO, validation, erreurs) |
-| V2 | `eureka-server` + `api-gateway` configurés (`lb://`, `StripPrefix`) |
-| V3 | `config-server` + `config-repo` (un fichier par service) |
-| V4 | Feign, calcul serveur, compensations, QR code, consultation enrichie et opérations de stock idempotentes |
-| V5 | RabbitMQ, outbox transactionnelle, notifications persistées/dédupliquées et DLQ |
-| V6 | Resilience4j (Circuit Breaker, Retry), timeouts Feign, erreurs normalisées et idempotence persistante |
-| V7 | branche dédiée depuis le tag V3, avec Kafka |
+Un jalon V est une étape de développement, pas nécessairement une application ou un conteneur séparé.
+Les chemins ci-dessous indiquent où ouvrir le code pendant la présentation.
+
+| Jalon | Où le code est écrit | Rôle à expliquer | Preuve à montrer |
+|---|---|---|---|
+| **V0 — Conception** | [`docs/`](docs/) : architecture globale, diagrammes de classes et séquence V4 | Décrire les composants et les échanges avant d'entrer dans le code. | L'image d'architecture au début de ce README et les diagrammes PlantUML. |
+| **V1 — Gestion métier** | [`service-films`](services/service-films/) et [`service-utilisateurs`](services/service-utilisateurs/) | CRUD des films, séances et utilisateurs, validation des données et erreurs métier. | API `/api/films/...` et `/api/users/...` via la Gateway. |
+| **V2 — Découverte et accès** | [`eureka-server`](infrastructure/eureka-server/) et [`api-gateway`](infrastructure/api-gateway/) | Eureka découvre les services; la Gateway fournit un point d'entrée et route les requêtes. | Eureka sur `http://localhost:8761` et Gateway sur `http://localhost:8080`. |
+| **V3 — Configuration** | [`config-server`](infrastructure/config-server/) et [`config-repo`](config-repo/) | Centraliser la configuration des applications Spring Boot. | `http://localhost:8888/service-films/default`. |
+| **V4 — Réservation et paiement** | [`service-reservations`](services/service-reservations/) et [`service-paiements`](services/service-paiements/) | Valider une réservation, coordonner les appels interservices, encaisser ou compenser, puis fournir les détails et le QR code. | Créer une réservation via la Gateway; montrer ensuite ses détails ou une compensation. |
+| **V5 — Événements et notifications** | [`service-notification`](services/service-notification/), les services réservation/paiement et [Docker Compose](docker-compose.yml) | RabbitMQ transporte les événements; l'outbox et le consommateur permettent de publier et traiter les notifications de façon fiable. | Montrer les files RabbitMQ et une notification après réservation ou remboursement. |
+| **V6 — Résilience et idempotence** | [`RemoteCallProtector`](services/service-reservations/src/main/java/com/cineresa/reservations/remote/RemoteCallProtector.java), [`IdempotencyService`](services/service-reservations/src/main/java/com/cineresa/reservations/service/IdempotencyService.java), les gestionnaires d'erreurs et les `application.yml` des services | Retry, Circuit Breaker, timeouts, réponses d'erreur normalisées et protection contre les doublons. | Rejouer une requête avec la même `Idempotency-Key`, puis montrer le conflit avec un corps différent; Actuator expose l'état des circuits et des retries. |
+| **V7 — Saga événementielle** | [`event-contracts`](shared/event-contracts/), les dossiers `messaging` et les services métier, plus [Docker Compose](docker-compose.yml) | Kafka transporte les événements qui coordonnent les étapes de la Saga entre services. | Kafka est configuré sur le port `9092`; les consommateurs et producteurs sont dans les services concernés. |
+
+### Ce qui est lancé localement
+
+`docker compose up -d` démarre **MySQL, RabbitMQ et Kafka**. Le fichier
+[`docker-compose.yml`](docker-compose.yml) ne démarre pas les applications Spring Boot : lance-les
+séparément dans IntelliJ avec leur configuration Spring Boot, ou avec les commandes Maven de la
+section [Démarrage](#3-démarrage). Suis l'ordre indiqué : Config Server, Eureka, Gateway, puis les
+services métier.
+
+Pour la démonstration, tu peux suivre ce parcours :
+
+1. Présenter l'image d'architecture et expliquer le rôle de chaque composant.
+2. Ouvrir les dossiers du jalon concerné dans le tableau ci-dessus.
+3. Vérifier la configuration avec le Config Server et l'inscription des services dans Eureka.
+4. Envoyer une requête via la Gateway ou exécuter les scénarios de la
+   [collection Postman](postman/Cine-Resa.postman_collection.json).
+5. Pour V5/V7, montrer RabbitMQ/Kafka; pour V6, montrer le rejeu idempotent et les endpoints Actuator.
 
 ## 11. État vérifié
 
