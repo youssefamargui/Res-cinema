@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.cineresa.reservations.dto.ReservationDetailsResponse;
@@ -23,15 +24,18 @@ import com.cineresa.reservations.dto.ReservationRequest;
 import com.cineresa.reservations.dto.ReservationResponse;
 import com.cineresa.reservations.dto.ReservationUpdateRequest;
 import com.cineresa.reservations.service.ReservationService;
+import com.cineresa.reservations.service.IdempotencyService;
 
 @RestController
 @RequestMapping("/reservations")
 public class ReservationController {
 
     private final ReservationService reservationService;
+    private final IdempotencyService idempotencyService;
 
-    public ReservationController(ReservationService reservationService) {
+    public ReservationController(ReservationService reservationService, IdempotencyService idempotencyService) {
         this.reservationService = reservationService;
+        this.idempotencyService = idempotencyService;
     }
 
     @GetMapping
@@ -62,9 +66,18 @@ public class ReservationController {
     }
 
     @PostMapping
-    public ResponseEntity<ReservationResponse> create(@Valid @RequestBody ReservationRequest request) {
-        ReservationResponse created = reservationService.create(request);
-        return ResponseEntity.created(URI.create("/reservations/" + created.id())).body(created);
+    public ResponseEntity<?> create(
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @Valid @RequestBody ReservationRequest request) {
+        var result = idempotencyService.execute(idempotencyKey, request, "/reservations",
+                ReservationResponse.class,
+                created -> URI.create("/reservations/" + created.id()),
+                () -> reservationService.create(request));
+        var response = ResponseEntity.status(result.status());
+        if (result.location() != null) {
+            response.location(result.location());
+        }
+        return response.body(result.body() != null ? result.body() : result.errorBody());
     }
 
     @PutMapping("/{id}")

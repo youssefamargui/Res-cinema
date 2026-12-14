@@ -20,6 +20,7 @@ import com.cineresa.payments.dto.PaymentRequest;
 import com.cineresa.payments.dto.PaymentResponse;
 import com.cineresa.payments.exception.BusinessRuleException;
 import com.cineresa.payments.exception.ResourceNotFoundException;
+import com.cineresa.payments.remote.RemoteCallProtector;
 import com.cineresa.payments.repository.PaymentRepository;
 
 /**
@@ -36,6 +37,7 @@ public class PaymentService {
     private final PaymentRepository paymentRepository;
     private final ReservationClient reservationClient;
     private final PaymentOutboxService outboxService;
+    private final RemoteCallProtector remoteCallProtector;
 
     /** Plafond de simulation : au-dela, l'encaissement est refuse (demonstration d'echec). */
     @Value("${cineresa.paiements.plafond:1000.00}")
@@ -43,10 +45,12 @@ public class PaymentService {
 
     public PaymentService(PaymentRepository paymentRepository,
                           ReservationClient reservationClient,
-                          PaymentOutboxService outboxService) {
+                          PaymentOutboxService outboxService,
+                          RemoteCallProtector remoteCallProtector) {
         this.paymentRepository = paymentRepository;
         this.reservationClient = reservationClient;
         this.outboxService = outboxService;
+        this.remoteCallProtector = remoteCallProtector;
     }
 
     public List<PaymentResponse> findAll(Long reservationId) {
@@ -62,7 +66,8 @@ public class PaymentService {
 
     @Transactional
     public PaymentResponse pay(PaymentRequest request) {
-        ReservationDto reservation = reservationClient.exists(request.reservationId());
+        ReservationDto reservation = remoteCallProtector.executeRead("reservations",
+                () -> reservationClient.exists(request.reservationId()));
 
         if (!STATUT_EN_ATTENTE.equals(reservation.statut())) {
             throw new BusinessRuleException("RESERVATION_NOT_PAYABLE",
@@ -102,7 +107,8 @@ public class PaymentService {
             throw new BusinessRuleException("REFUND_NOT_ALLOWED",
                     "seul un paiement ENCAISSE peut etre rembourse (statut : " + payment.getStatut() + ")", 409);
         }
-        var contact = reservationClient.contact(payment.getReservationId());
+        var contact = remoteCallProtector.executeRead("reservations",
+                () -> reservationClient.contact(payment.getReservationId()));
         payment.setStatut(StatutPayment.REMBOURSE);
         payment.setDateRemboursement(LocalDateTime.now());
         log.info("remboursement du paiement {} (reservation {})", payment.getReferenceExterne(),

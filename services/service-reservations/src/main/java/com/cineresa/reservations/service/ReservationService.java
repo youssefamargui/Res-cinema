@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.nio.charset.StandardCharsets;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,6 +32,7 @@ import com.cineresa.reservations.dto.ReservationUpdateRequest;
 import com.cineresa.reservations.exception.BusinessRuleException;
 import com.cineresa.reservations.exception.ResourceNotFoundException;
 import com.cineresa.reservations.remote.RemoteServiceException;
+import com.cineresa.reservations.remote.RemoteCallProtector;
 import com.cineresa.reservations.repository.ReservationRepository;
 
 /**
@@ -54,17 +56,20 @@ public class ReservationService {
     private final FilmClient filmClient;
     private final PaymentClient paymentClient;
     private final ReservationOutboxService outboxService;
+    private final RemoteCallProtector remoteCallProtector;
 
     public ReservationService(ReservationRepository reservationRepository,
                               UserClient userClient,
                               FilmClient filmClient,
                               PaymentClient paymentClient,
-                              ReservationOutboxService outboxService) {
+                              ReservationOutboxService outboxService,
+                              RemoteCallProtector remoteCallProtector) {
         this.reservationRepository = reservationRepository;
         this.userClient = userClient;
         this.filmClient = filmClient;
         this.paymentClient = paymentClient;
         this.outboxService = outboxService;
+        this.remoteCallProtector = remoteCallProtector;
     }
 
     public List<ReservationResponse> findAll(Long userId) {
@@ -89,7 +94,8 @@ public class ReservationService {
         Reservation reservation = load(id);
         String email = reservation.getUserEmail();
         if (email == null || email.isBlank()) {
-            email = userClient.findById(reservation.getUserId()).email();
+            email = remoteCallProtector.executeRead("utilisateurs",
+                    () -> userClient.findById(reservation.getUserId())).email();
         }
         return new ReservationContactResponse(reservation.getId(), reservation.getUserId(), email);
     }
@@ -98,18 +104,21 @@ public class ReservationService {
      * Scenario nominal V4 avec compensations.
      */
     public ReservationResponse create(ReservationRequest request) {
-        UserDto spectateur = userClient.findById(request.userId());
+        UserDto spectateur = remoteCallProtector.executeRead("utilisateurs",
+                () -> userClient.findById(request.userId()));
         if (!spectateur.actif()) {
             throw new BusinessRuleException("USER_INACTIVE",
                     "le spectateur " + request.userId() + " est desactive", 403);
         }
 
-        ProjectionDto seance = filmClient.findProjection(request.projectionId());
+        ProjectionDto seance = remoteCallProtector.executeRead("films",
+                () -> filmClient.findProjection(request.projectionId()));
         if ("ANNULEE".equalsIgnoreCase(seance.statut())) {
             throw new BusinessRuleException("SCREENING_CANCELLED",
                     "la seance " + request.projectionId() + " est annulee", 409);
         }
-        MovieDto film = filmClient.findMovie(seance.filmId());
+        MovieDto film = remoteCallProtector.executeRead("films",
+                () -> filmClient.findMovie(seance.filmId()));
 
         // RG-01 : le montant est calcule cote serveur, jamais fourni par le client
         BigDecimal montant = seance.tarifUnitaire()
@@ -147,7 +156,9 @@ public class ReservationService {
         }
 
         try {
-            PaymentDto paiement = paymentClient.pay(
+            String paymentKey = UUID.nameUUIDFromBytes(
+                    (reservation.getReference() + ":payment").getBytes(StandardCharsets.UTF_8)).toString();
+            PaymentDto paiement = paymentClient.pay(paymentKey,
                     new PaymentRequest(reservation.getId(), montant, request.moyen().name()));
 
             if (!STATUT_ENCAISSE.equals(paiement.statut())) {
@@ -225,7 +236,8 @@ public class ReservationService {
         }
         int delta = request.nombrePlaces() - reservation.getNombrePlaces();
         String operationId = reservation.getReference() + ":update:" + UUID.randomUUID();
-        ProjectionDto seance = filmClient.findProjection(reservation.getProjectionId());
+        ProjectionDto seance = remoteCallProtector.executeRead("films",
+                () -> filmClient.findProjection(reservation.getProjectionId()));
 
         if (delta > 0) {
             filmClient.reserveSeats(reservation.getProjectionId(),
@@ -284,10 +296,14 @@ public class ReservationService {
      */
     public ReservationDetailsResponse details(Long id) {
         Reservation r = load(id);
-        UserDto spectateur = userClient.findById(r.getUserId());
-        ProjectionDto seance = filmClient.findProjection(r.getProjectionId());
-        MovieDto film = filmClient.findMovie(seance.filmId());
-        PaymentDto paiement = r.getPaymentId() == null ? null : paymentClient.findById(r.getPaymentId());
+        UserDto spectateur = remoteCallProtector.executeRead("utilisateurs",
+                () -> userClient.findById(r.getUserId()));
+        ProjectionDto seance = remoteCallProtector.executeRead("films",
+                () -> filmClient.findProjection(r.getProjectionId()));
+        MovieDto film = remoteCallProtector.executeRead("films",
+                () -> filmClient.findMovie(seance.filmId()));
+        PaymentDto paiement = r.getPaymentId() == null ? null
+                : remoteCallProtector.executeRead("paiements", () -> paymentClient.findById(r.getPaymentId()));
 
         return new ReservationDetailsResponse(r.getId(), r.getReference(), r.getStatut(),
                 r.getNombrePlaces(), r.getMontant(), r.getCodeQR(), r.getDateCreation(),

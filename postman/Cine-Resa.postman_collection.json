@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "Ciné-Résa — Collection (V0 → V4)",
-    "description": "Collection structurée : un dossier par étape. Variables : gatewayUrl (8080), configUrl (8888), eurekaUrl (8761), plus les URL directes des services. Exécuter les dossiers dans l'ordre : les identifiants sont chaînés automatiquement.",
+    "name": "Ciné-Résa — Collection (V0 → V6)",
+    "description": "Collection structurée : un dossier par étape. Variables : gatewayUrl (8080), configUrl (8888), eurekaUrl (8761), plus les URL directes des services. Exécuter les dossiers dans l'ordre : les identifiants sont chaînés automatiquement. V6 utilise Idempotency-Key UUID sur les créations de réservations.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -566,6 +566,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
               }
             ],
             "url": {
@@ -683,6 +687,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
               }
             ],
             "url": {
@@ -726,6 +734,10 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
               }
             ],
             "url": {

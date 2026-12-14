@@ -26,7 +26,8 @@ réservations et les remboursements.
 | Kafka | 9092 | Saga événementielle | V7 |
 
 Une base par service : `cineresa_films`, `cineresa_utilisateurs`, `cineresa_reservations`,
-`cineresa_paiements`, `cineresa_notification`. Aucune clé étrangère inter-services : `userId`,
+`cineresa_paiements`, `cineresa_notification`. Les services réservations et paiements stockent aussi
+les clés et réponses idempotentes dans leur propre base. Aucune clé étrangère inter-services : `userId`,
 `projectionId`, `reservationId` sont des identifiants validés par OpenFeign.
 
 ## 2. Prérequis
@@ -86,7 +87,7 @@ Vérifications :
 
 Les tests d'intégration tournent sur H2 en mémoire : aucun Docker ni MySQL n'est nécessaire.
 Ils couvrent le CRUD, les erreurs normalisées, l'orchestration V4, les opérations de stock
-idempotentes, l'écriture transactionnelle des événements et la déduplication des notifications.
+idempotentes, les rejeux V6, l'écriture transactionnelle des événements et la déduplication des notifications.
 
 ## 4. API (via la Gateway uniquement)
 
@@ -106,12 +107,13 @@ idempotentes, l'écriture transactionnelle des événements et la déduplication
 | GET | `/api/users?actif=` | Lister / filtrer |
 | GET | `/api/users/{id}/validate` | Vérifier existence + actif |
 | PATCH | `/api/users/{id}/deactivate` | Désactiver |
-| POST | `/api/reservations` | Réserver (valide, réserve les places, encaisse, confirme) |
+| POST | `/api/reservations` | Réserver (valide, réserve les places, encaisse, confirme ; `Idempotency-Key: <UUID>` obligatoire) |
 | GET | `/api/reservations?userId=` | Lister les réservations d'un spectateur |
 | GET | `/api/reservations/{id}` | Lire une réservation |
 | GET | `/api/reservations/{id}/details` | Consultation **enrichie** (spectateur + film + séance + paiement) |
 | PUT | `/api/reservations/{id}` | Modifier le nombre de places (avant paiement) |
 | PATCH | `/api/reservations/{id}/cancel` | Annuler et rembourser |
+| POST | `/api/payments` | Encaisser (`Idempotency-Key: <UUID>` obligatoire) |
 | GET | `/api/payments?reservationId=` | Paiements d'une réservation |
 | POST | `/api/payments/{id}/refund` | Rembourser (une seule fois) |
 
@@ -126,6 +128,10 @@ Sélectionner l'environnement **Ciné-Résa — local**, puis exécuter les doss
 (01 → 07). Les identifiants (`movieId`, `projectionId`, `userId`, `reservationId`, `paymentId`)
 sont chaînés automatiquement : le dossier 04 crée une réservation payée, le dossier 05 vérifie
 le remboursement (et le double remboursement refusé).
+
+Les créations de réservation et de paiement exigent un en-tête `Idempotency-Key` au format UUID.
+La collection génère une clé unique par requête; renvoyer manuellement la même clé et le même corps
+rejoue la réponse initiale, tandis qu'un corps différent renvoie `409 IDEMPOTENCY_KEY_REUSED`.
 
 Le paiement est **simulé** : au-delà de 100 € (soit 9 places à 12 €), l'encaissement est refusé
 volontairement afin de démontrer la compensation (libération des places, réservation `ANNULEE`).
@@ -183,7 +189,27 @@ Format unique, produit par `@RestControllerAdvice` :
 }
 ```
 
-## 9. Jalons
+## 9. Résilience et idempotence (V6)
+
+Les appels Feign de lecture vers films, utilisateurs, paiements et réservations sont protégés par
+Circuit Breaker et Retry configurables. Les délais de connexion/lecture sont définis par client dans
+`application.yml` et `config-repo/`. Les transitions sont journalisées; les endpoints de diagnostic
+sont exposés sur chaque service :
+
+```text
+/actuator/circuitbreakers
+/actuator/circuitbreakerevents
+/actuator/retries
+/actuator/retryevents
+```
+
+Les créations `POST /reservations` et `POST /payments` nécessitent `Idempotency-Key` (UUID). Une
+empreinte SHA-256 du corps et la réponse sont conservées dans `idempotency_records` de la base locale.
+Une même clé et un même corps rejouent la réponse; une clé associée à un autre corps renvoie
+`409 IDEMPOTENCY_KEY_REUSED`. Un rejeu reçu pendant le traitement renvoie
+`409 IDEMPOTENCY_REQUEST_IN_PROGRESS` afin d'éviter un second effet métier.
+
+## 10. Jalons
 
 | Jalon | État dans ce dépôt |
 |---|---|
@@ -193,17 +219,17 @@ Format unique, produit par `@RestControllerAdvice` :
 | V3 | `config-server` + `config-repo` (un fichier par service) |
 | V4 | Feign, calcul serveur, compensations, QR code, consultation enrichie et opérations de stock idempotentes |
 | V5 | RabbitMQ, outbox transactionnelle, notifications persistées/dédupliquées et DLQ |
-| V6 | à ajouter : Resilience4j, idempotence |
+| V6 | Resilience4j (Circuit Breaker, Retry), timeouts Feign, erreurs normalisées et idempotence persistante |
 | V7 | branche dédiée depuis le tag V3, avec Kafka |
 
-## 10. État vérifié (13/12/2026)
+## 11. État vérifié
 
 Exécuté sur cette machine, avec JDK 21 et MySQL 8 dans Docker :
 
 | Vérification | Résultat |
 |---|---|
 | `./mvnw clean package` | 9 modules compilés, BUILD SUCCESS |
-| `./mvnw test` | 29 tests, 0 échec (H2, sans Docker) |
+| `./mvnw clean verify` | 36 tests, 0 échec (H2, sans Docker) |
 | Pile complète démarrée | config-server, eureka-server, api-gateway, service-films (2 instances), service-utilisateurs, service-reservations, service-paiements |
 | `GET http://localhost:8888/service-films/default` | `server.port=8081`, `cineresa.demo.source=config-server` |
 | `GET http://localhost:8761/eureka/apps` | `SERVICE-FILMS(2)`, `SERVICE-UTILISATEURS`, `SERVICE-RESERVATIONS`, `SERVICE-PAIEMENTS`, `API-GATEWAY` |
@@ -217,6 +243,7 @@ Exécuté sur cette machine, avec JDK 21 et MySQL 8 dans Docker :
 | `PATCH /api/reservations/{id}/cancel` | 200 `REMBOURSEE`, paiement `REMBOURSE`, stock rendu (120) |
 | `POST /api/payments/{id}/refund` (2ᵉ fois) | 409 `REFUND_NOT_ALLOWED` |
 | Tests V5 | outbox confirmée/remboursée, doublon ignoré, DLQ déclarée durable |
+| Tests V6 | rejeu succès/erreur, conflit de clé, 3 tentatives Retry, circuit `OPEN`, fallback 503 |
 | `GET /api/films/movies/999999` | 404 `MOVIE_NOT_FOUND` |
 | `POST seats/reserve` (500 places) | 409 `SEATS_UNAVAILABLE` |
 

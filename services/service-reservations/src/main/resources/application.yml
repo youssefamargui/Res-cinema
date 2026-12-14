@@ -24,6 +24,16 @@ spring:
     publisher-returns: true
     template:
       mandatory: true
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 3000
+          service-paiements:
+            connect-timeout: 2000
+            read-timeout: 5000
 
 eureka:
   client:
@@ -32,19 +42,14 @@ eureka:
   instance:
     prefer-ip-address: true
 
-# Delais courts : un service distant lent ne doit pas bloquer la reservation indefiniment
-spring.cloud.openfeign:
-  client:
-    config:
-      default:
-        connect-timeout: 2000
-        read-timeout: 5000
-
 management:
   endpoints:
     web:
       exposure:
-        include: health,info,env,metrics
+        include: health,info,env,metrics,circuitbreakers,circuitbreakerevents,retries,retryevents
+  health:
+    circuitbreakers:
+      enabled: true
 
 logging:
   level:
@@ -54,3 +59,54 @@ cineresa:
   outbox:
     enabled: true
     poll-interval: 1000
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      films:
+        register-health-indicator: true
+        sliding-window-type: count_based
+        sliding-window-size: 10
+        minimum-number-of-calls: 3
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+      utilisateurs:
+        register-health-indicator: true
+        sliding-window-type: count_based
+        sliding-window-size: 10
+        minimum-number-of-calls: 3
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+      paiements:
+        register-health-indicator: true
+        sliding-window-type: count_based
+        sliding-window-size: 10
+        minimum-number-of-calls: 3
+        failure-rate-threshold: 60
+        wait-duration-in-open-state: 15s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+  retry:
+    instances:
+      films:
+        max-attempts: 3
+        wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exception-predicate: com.cineresa.reservations.remote.RetryableRemoteExceptionPredicate
+      utilisateurs:
+        max-attempts: 2
+        wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exception-predicate: com.cineresa.reservations.remote.RetryableRemoteExceptionPredicate
+      paiements:
+        max-attempts: 2
+        wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exception-predicate: com.cineresa.reservations.remote.RetryableRemoteExceptionPredicate

@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,7 @@ import com.cineresa.payments.client.ReservationClient;
 import com.cineresa.payments.client.dto.ReservationContactDto;
 import com.cineresa.payments.client.dto.ReservationDto;
 import com.cineresa.payments.repository.OutboxEventRepository;
+import com.cineresa.payments.repository.IdempotencyRecordRepository;
 import com.cineresa.payments.repository.PaymentRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -47,6 +49,9 @@ class PaymentsApiTest {
     private OutboxEventRepository outboxEventRepository;
 
     @Autowired
+    private IdempotencyRecordRepository idempotencyRecordRepository;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     @MockBean
@@ -56,6 +61,7 @@ class PaymentsApiTest {
     void setUp() {
         paymentRepository.deleteAll();
         outboxEventRepository.deleteAll();
+        idempotencyRecordRepository.deleteAll();
         when(reservationClient.exists(1L)).thenReturn(new ReservationDto(1L, "CR-2026-000001", 1L, 10L,
                 2, new BigDecimal("24.00"), null, null, "EN_ATTENTE_PAIEMENT"));
         when(reservationClient.contact(1L))
@@ -64,7 +70,8 @@ class PaymentsApiTest {
 
     @Test
     void encaissementNominal() throws Exception {
-        mockMvc.perform(post("/payments").contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post("/payments").header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
                         .content(corps(1L, "24.00", "CARTE")))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.statut").value("ENCAISSE"))
@@ -73,10 +80,19 @@ class PaymentsApiTest {
 
     @Test
     void montantIncoherentRefuse() throws Exception {
-        mockMvc.perform(post("/payments").contentType(MediaType.APPLICATION_JSON)
-                        .content(corps(1L, "30.00", "CARTE")))
+        String key = UUID.randomUUID().toString();
+        String body = corps(1L, "30.00", "CARTE");
+        mockMvc.perform(post("/payments").header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MONTANT_INCOHERENT"));
+        mockMvc.perform(post("/payments").header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MONTANT_INCOHERENT"));
+        org.junit.jupiter.api.Assertions.assertEquals(0, paymentRepository.count());
     }
 
     @Test
@@ -84,7 +100,8 @@ class PaymentsApiTest {
         when(reservationClient.exists(1L)).thenReturn(new ReservationDto(1L, "CR-2026-000001", 1L, 10L,
                 2, new BigDecimal("24.00"), "QR-TEST", 77L, "CONFIRMEE"));
 
-        mockMvc.perform(post("/payments").contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post("/payments").header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
                         .content(corps(1L, "24.00", "CARTE")))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("RESERVATION_NOT_PAYABLE"));
@@ -95,7 +112,8 @@ class PaymentsApiTest {
         when(reservationClient.exists(1L)).thenReturn(new ReservationDto(1L, "CR-2026-000001", 1L, 10L,
                 10, new BigDecimal("120.00"), null, null, "EN_ATTENTE_PAIEMENT"));
 
-        mockMvc.perform(post("/payments").contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post("/payments").header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
                         .content(corps(1L, "120.00", "CARTE")))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.statut").value("ECHOUE"));
@@ -103,7 +121,9 @@ class PaymentsApiTest {
 
     @Test
     void remboursementPuisSecondRemboursementRefuse() throws Exception {
-        MvcResult creation = mockMvc.perform(post("/payments").contentType(MediaType.APPLICATION_JSON)
+        MvcResult creation = mockMvc.perform(post("/payments")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
                         .content(corps(1L, "24.00", "CARTE")))
                 .andExpect(status().isCreated())
                 .andReturn();
@@ -118,6 +138,34 @@ class PaymentsApiTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REFUND_NOT_ALLOWED"));
         org.junit.jupiter.api.Assertions.assertEquals(1, outboxEventRepository.count());
+    }
+
+    @Test
+    void rejeuPaiementAvecMemeCleRetourneLaMemeRessource() throws Exception {
+        String key = UUID.randomUUID().toString();
+        String body = corps(1L, "24.00", "CARTE");
+
+        MvcResult first = mockMvc.perform(post("/payments").header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        MvcResult replay = mockMvc.perform(post("/payments").header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+                objectMapper.readTree(first.getResponse().getContentAsString()).get("id").asLong(),
+                objectMapper.readTree(replay.getResponse().getContentAsString()).get("id").asLong());
+        org.junit.jupiter.api.Assertions.assertEquals(1, paymentRepository.count());
+    }
+
+    @Test
+    void encaissementSansCleIdempotenceRenvoieErreurNormalisee() throws Exception {
+        mockMvc.perform(post("/payments").contentType(MediaType.APPLICATION_JSON)
+                        .content(corps(1L, "24.00", "CARTE")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_IDEMPOTENCY_KEY"));
     }
 
     @Test
