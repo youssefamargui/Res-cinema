@@ -230,9 +230,9 @@ Exécuté sur cette machine, avec JDK 21 et MySQL 8 dans Docker :
 |---|---|
 | `./mvnw clean package` | 9 modules compilés, BUILD SUCCESS |
 | `./mvnw clean verify` | 36 tests, 0 échec (H2, sans Docker) |
-| Pile complète démarrée | config-server, eureka-server, api-gateway, service-films (2 instances), service-utilisateurs, service-reservations, service-paiements |
+| Pile complète démarrée | config-server, eureka-server, api-gateway, service-films, service-utilisateurs, service-reservations, service-paiements, service-notification, RabbitMQ |
 | `GET http://localhost:8888/service-films/default` | `server.port=8081`, `cineresa.demo.source=config-server` |
-| `GET http://localhost:8761/eureka/apps` | `SERVICE-FILMS(2)`, `SERVICE-UTILISATEURS`, `SERVICE-RESERVATIONS`, `SERVICE-PAIEMENTS`, `API-GATEWAY` |
+| `GET http://localhost:8761/eureka/apps` | `SERVICE-FILMS`, `SERVICE-UTILISATEURS`, `SERVICE-RESERVATIONS`, `SERVICE-PAIEMENTS`, `SERVICE-NOTIFICATION`, `API-GATEWAY` |
 | `POST /api/films/movies` via Gateway | 201, film créé dans `cineresa_films` |
 | `POST /api/films/projections` via Gateway | 201, 120 places |
 | `POST /api/films/projections/{id}/seats/reserve` | 200, `placesRestantes` 120 → 118 |
@@ -242,12 +242,18 @@ Exécuté sur cette machine, avec JDK 21 et MySQL 8 dans Docker :
 | `POST /api/reservations` (10 places, 120 €) | 409 `PAYMENT_FAILED`, réservation `ANNULEE`, stock rendu (118) |
 | `PATCH /api/reservations/{id}/cancel` | 200 `REMBOURSEE`, paiement `REMBOURSE`, stock rendu (120) |
 | `POST /api/payments/{id}/refund` (2ᵉ fois) | 409 `REFUND_NOT_ALLOWED` |
+| V5 — `POST /api/reservations` puis attente du relais | 1 notification `reservation.confirmed` avec le QR code, `outbox_events.published_at` renseigné |
+| V5 — `PATCH /api/reservations/{id}/cancel` | notifications `payment.refunded` **et** `reservation.cancelled`, files RabbitMQ vidées, DLQ vide |
+| V5 — rejeu d'un événement (test) | une seule ligne par `event_id`, contrainte unique respectée |
+| V6 — `POST /api/reservations` rejoué avec la même `Idempotency-Key` | même `id`, une seule ligne en base, aucun second appel distant |
+| V6 — même clé avec un corps différent | 409 `IDEMPOTENCY_KEY_REUSED` |
+| V6 — `service-films` arrêté | 503 `DEPENDENCY_UNAVAILABLE` (retry puis circuit ouvert), aucune réservation partielle |
 | Tests V5 | outbox confirmée/remboursée, doublon ignoré, DLQ déclarée durable |
 | Tests V6 | rejeu succès/erreur, conflit de clé, 3 tentatives Retry, circuit `OPEN`, fallback 503 |
 | `GET /api/films/movies/999999` | 404 `MOVIE_NOT_FOUND` |
 | `POST seats/reserve` (500 places) | 409 `SEATS_UNAVAILABLE` |
 
-## 11. Dépannage
+## 12. Dépannage
 
 | Symptôme | Cause probable | Solution |
 |---|---|---|
