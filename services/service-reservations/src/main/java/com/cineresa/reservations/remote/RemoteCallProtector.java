@@ -50,6 +50,17 @@ public class RemoteCallProtector {
         }
     }
 
+    /**
+     * Appel distant sans valeur de retour (ecriture idempotente : reservation de places,
+     * encaissement, remboursement). Soumis au meme Circuit Breaker et au meme Retry.
+     */
+    public void executeCommand(String dependency, Runnable request) {
+        executeRead(dependency, () -> {
+            request.run();
+            return null;
+        });
+    }
+
     private RemoteServiceException unavailable(String dependency, RuntimeException cause) {
         RemoteServiceException failure = new RemoteServiceException(
                 503, "DEPENDENCY_UNAVAILABLE", "service distant indisponible : " + dependency);

@@ -127,8 +127,8 @@ public class ReservationService {
         String reference = genererReference();
 
         // reservation atomique des places AVANT enregistrement (RG-02)
-        filmClient.reserveSeats(request.projectionId(),
-                new SeatChangeRequest(request.nombrePlaces(), reference, reference + ":reserve"));
+        remoteCallProtector.executeCommand("films", () -> filmClient.reserveSeats(request.projectionId(),
+                new SeatChangeRequest(request.nombrePlaces(), reference, reference + ":reserve")));
 
         Reservation reservation;
         try {
@@ -158,8 +158,9 @@ public class ReservationService {
         try {
             String paymentKey = UUID.nameUUIDFromBytes(
                     (reservation.getReference() + ":payment").getBytes(StandardCharsets.UTF_8)).toString();
-            PaymentDto paiement = paymentClient.pay(paymentKey,
-                    new PaymentRequest(reservation.getId(), montant, request.moyen().name()));
+            PaymentDto paiement = remoteCallProtector.executeRead("paiements",
+                    () -> paymentClient.pay(paymentKey,
+                            new PaymentRequest(reservation.getId(), montant, request.moyen().name())));
 
             if (!STATUT_ENCAISSE.equals(paiement.statut())) {
                 annuler(reservation, "paiement refuse (" + paiement.statut() + ")",
@@ -177,7 +178,8 @@ public class ReservationService {
                         "la confirmation a échoué après l'encaissement, compensation lancée");
                 compensationError.addSuppressed(confirmationFailure);
                 try {
-                    PaymentDto remboursement = paymentClient.refund(paiement.id());
+                    PaymentDto remboursement = remoteCallProtector.executeRead("paiements",
+                            () -> paymentClient.refund(paiement.id()));
                     if (!"REMBOURSE".equals(remboursement.statut())) {
                         throw new IllegalStateException("le remboursement n'a pas été confirmé");
                     }
@@ -240,11 +242,11 @@ public class ReservationService {
                 () -> filmClient.findProjection(reservation.getProjectionId()));
 
         if (delta > 0) {
-            filmClient.reserveSeats(reservation.getProjectionId(),
-                    new SeatChangeRequest(delta, reservation.getReference(), operationId + ":reserve"));
+            remoteCallProtector.executeCommand("films", () -> filmClient.reserveSeats(reservation.getProjectionId(),
+                    new SeatChangeRequest(delta, reservation.getReference(), operationId + ":reserve")));
         } else if (delta < 0) {
-            filmClient.releaseSeats(reservation.getProjectionId(),
-                    new SeatChangeRequest(-delta, reservation.getReference(), operationId + ":release"));
+            remoteCallProtector.executeCommand("films", () -> filmClient.releaseSeats(reservation.getProjectionId(),
+                    new SeatChangeRequest(-delta, reservation.getReference(), operationId + ":release")));
         }
 
         reservation.setNombrePlaces(request.nombrePlaces());
@@ -265,7 +267,8 @@ public class ReservationService {
         }
 
         if (reservation.getPaymentId() != null) {
-            paymentClient.refund(reservation.getPaymentId());
+            remoteCallProtector.executeRead("paiements",
+                    () -> paymentClient.refund(reservation.getPaymentId()));
         }
         libererPlaces(reservation.getProjectionId(), reservation.getNombrePlaces(), reservation.getReference(),
                 reservation.getReference() + ":cancel");
@@ -344,7 +347,8 @@ public class ReservationService {
     private Map<String, Object> cancellationEvent(Reservation reservation, String motif) {
         String email = reservation.getUserEmail();
         if (email == null || email.isBlank()) {
-            email = userClient.findById(reservation.getUserId()).email();
+            email = remoteCallProtector.executeRead("utilisateurs",
+                    () -> userClient.findById(reservation.getUserId())).email();
         }
         return Map.of("reservationId", reservation.getId(),
                 "userId", reservation.getUserId(),
@@ -355,7 +359,8 @@ public class ReservationService {
     }
 
     private void libererPlaces(Long projectionId, int nombrePlaces, String reference, String operationId) {
-        filmClient.releaseSeats(projectionId, new SeatChangeRequest(nombrePlaces, reference, operationId));
+        remoteCallProtector.executeCommand("films", () -> filmClient.releaseSeats(projectionId,
+                new SeatChangeRequest(nombrePlaces, reference, operationId)));
     }
 
     /**
